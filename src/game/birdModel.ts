@@ -12,7 +12,10 @@ export interface BirdVisualController {
 /**
  * Builds a cute stylized low-poly fluffy yellow bird (plush look) facing -Z (forward).
  */
-export function createBirdModel(plushTexture: THREE.CanvasTexture): BirdVisualController {
+export function createBirdModel(
+  plushTexture: THREE.CanvasTexture,
+  featherCardTexture: THREE.CanvasTexture
+): BirdVisualController {
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
@@ -27,6 +30,26 @@ export function createBirdModel(plushTexture: THREE.CanvasTexture): BirdVisualCo
     metalness: 0.02,
     emissive: 0x5c3e00,
     emissiveIntensity: 0.25
+  });
+  const featherCardMat = new THREE.MeshStandardMaterial({
+    color: 0xffe44a,
+    map: featherCardTexture,
+    alphaTest: 0.28,
+    side: THREE.DoubleSide,
+    roughness: 0.62,
+    metalness: 0.02,
+    emissive: 0x4d3400,
+    emissiveIntensity: 0.2
+  });
+  const featherShellMat = new THREE.MeshStandardMaterial({
+    color: 0xffeb6b,
+    map: featherCardTexture,
+    alphaTest: 0.22,
+    transparent: true,
+    opacity: 0.88,
+    side: THREE.DoubleSide,
+    roughness: 0.72,
+    depthWrite: false
   });
   const bellyMat = new THREE.MeshStandardMaterial({
     color: 0xfff6c4,
@@ -60,35 +83,43 @@ export function createBirdModel(plushTexture: THREE.CanvasTexture): BirdVisualCo
     opacity: 0.52
   });
 
-  materials.push(yellowMat, bellyMat, wingTipMat, beakMat, eyeMat, sparkleMat, blushMat);
+  materials.push(yellowMat, featherCardMat, featherShellMat, bellyMat, wingTipMat, beakMat, eyeMat, sparkleMat, blushMat);
 
-  // Plump stylized low-poly plush body
-  const bodyGeo = new THREE.IcosahedronGeometry(0.56, 2);
-  geometries.push(bodyGeo);
+  // Plump stylized plush body + slightly smaller distinct head (matches reference 3D bird silhouette)
+  const bodyGeo = new THREE.IcosahedronGeometry(0.53, 2);
+  const headGeo = new THREE.IcosahedronGeometry(0.36, 2);
+  geometries.push(bodyGeo, headGeo);
+
   const bodyMesh = new THREE.Mesh(bodyGeo, yellowMat);
-  bodyMesh.scale.set(0.98, 0.96, 1.12);
+  bodyMesh.scale.set(0.98, 0.94, 1.12);
+  bodyMesh.position.set(0, -0.04, 0.08);
   bodyMesh.castShadow = true;
   bodyPivot.add(bodyMesh);
 
+  const headMesh = new THREE.Mesh(headGeo, yellowMat);
+  headMesh.position.set(0, 0.34, -0.26);
+  headMesh.scale.set(0.98, 0.95, 1.0);
+  headMesh.castShadow = true;
+  bodyPivot.add(headMesh);
+
   // Soft lighter belly puff
-  const bellyGeo = new THREE.IcosahedronGeometry(0.43, 1);
+  const bellyGeo = new THREE.IcosahedronGeometry(0.41, 1);
   geometries.push(bellyGeo);
   const bellyMesh = new THREE.Mesh(bellyGeo, bellyMat);
-  bellyMesh.position.set(0, -0.14, -0.1);
-  bellyMesh.scale.set(0.92, 0.82, 0.96);
+  bellyMesh.position.set(0, -0.18, -0.06);
+  bellyMesh.scale.set(0.92, 0.8, 0.96);
   bodyPivot.add(bellyMesh);
 
-  // Fluffy plush tufts around crown, cheeks, and back for unmistakably fuzzy silhouette
-  const tuftGeo = new THREE.ConeGeometry(0.13, 0.28, 6);
+  // Fluffy plush tufts around crown & cheeks
+  const tuftGeo = new THREE.ConeGeometry(0.1, 0.22, 6);
   geometries.push(tuftGeo);
 
   const tuftSpecs: Array<[number, number, number, number, number, number, number]> = [
-    [0, 0.56, -0.04, -0.25, 0, 0, 1.0],
-    [-0.12, 0.53, 0.06, 0.15, 0, 0.35, 0.85],
-    [0.12, 0.53, 0.06, 0.15, 0, -0.35, 0.85],
-    [0, 0.44, 0.25, 0.65, 0, 0, 0.9],
-    [-0.32, 0.16, 0.22, 0.4, 0, 0.9, 0.78],
-    [0.32, 0.16, 0.22, 0.4, 0, -0.9, 0.78]
+    [0, 0.68, -0.26, -0.15, 0, 0, 0.9],
+    [-0.1, 0.65, -0.18, 0.1, 0, 0.35, 0.75],
+    [0.1, 0.65, -0.18, 0.1, 0, -0.35, 0.75],
+    [-0.36, 0.08, 0.12, 0.3, 0, 0.95, 0.72],
+    [0.36, 0.08, 0.12, 0.3, 0, -0.95, 0.72]
   ];
   for (const [x, y, z, rx, ry, rz, s] of tuftSpecs) {
     const tuft = new THREE.Mesh(tuftGeo, yellowMat);
@@ -99,71 +130,101 @@ export function createBirdModel(plushTexture: THREE.CanvasTexture): BirdVisualCo
   }
 
   // Cute round black eyes (facing -Z forward, visible on both sides & front during splat)
-  const eyeGeo = new THREE.SphereGeometry(0.115, 10, 10);
-  const sparkleGeo = new THREE.SphereGeometry(0.038, 6, 6);
-  const blushGeo = new THREE.SphereGeometry(0.08, 8, 6);
+  const eyeGeo = new THREE.SphereGeometry(0.105, 10, 10);
+  const sparkleGeo = new THREE.SphereGeometry(0.035, 6, 6);
+  const blushGeo = new THREE.SphereGeometry(0.075, 8, 6);
   geometries.push(eyeGeo, sparkleGeo, blushGeo);
 
   const leftEyeGroup = new THREE.Group();
-  leftEyeGroup.position.set(-0.22, 0.14, -0.49);
+  leftEyeGroup.position.set(-0.18, 0.36, -0.56);
   const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
   const leftSparkle = new THREE.Mesh(sparkleGeo, sparkleMat);
-  leftSparkle.position.set(-0.03, 0.04, -0.09);
+  leftSparkle.position.set(-0.025, 0.035, -0.085);
   leftEyeGroup.add(leftEye, leftSparkle);
   bodyPivot.add(leftEyeGroup);
 
   const rightEyeGroup = new THREE.Group();
-  rightEyeGroup.position.set(0.22, 0.14, -0.49);
+  rightEyeGroup.position.set(0.18, 0.36, -0.56);
   const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
   const rightSparkle = new THREE.Mesh(sparkleGeo, sparkleMat);
-  rightSparkle.position.set(0.03, 0.04, -0.09);
+  rightSparkle.position.set(0.025, 0.035, -0.085);
   rightEyeGroup.add(rightEye, rightSparkle);
   bodyPivot.add(rightEyeGroup);
 
   const leftBlush = new THREE.Mesh(blushGeo, blushMat);
-  leftBlush.position.set(-0.34, -0.02, -0.42);
-  leftBlush.scale.set(1.1, 0.65, 0.5);
+  leftBlush.position.set(-0.28, 0.24, -0.49);
+  leftBlush.scale.set(1.0, 0.6, 0.45);
   const rightBlush = new THREE.Mesh(blushGeo, blushMat);
-  rightBlush.position.set(0.34, -0.02, -0.42);
-  rightBlush.scale.set(1.1, 0.65, 0.5);
+  rightBlush.position.set(0.28, 0.24, -0.49);
+  rightBlush.scale.set(1.0, 0.6, 0.45);
   bodyPivot.add(leftBlush, rightBlush);
 
   // Small cute orange beak (upper + lower)
-  const upperBeakGeo = new THREE.ConeGeometry(0.14, 0.32, 6);
-  const lowerBeakGeo = new THREE.ConeGeometry(0.1, 0.22, 6);
+  const upperBeakGeo = new THREE.ConeGeometry(0.11, 0.26, 6);
+  const lowerBeakGeo = new THREE.ConeGeometry(0.08, 0.18, 6);
   geometries.push(upperBeakGeo, lowerBeakGeo);
 
   const upperBeak = new THREE.Mesh(upperBeakGeo, beakMat);
-  upperBeak.position.set(0, 0.03, -0.68);
+  upperBeak.position.set(0, 0.29, -0.7);
   upperBeak.rotation.x = -Math.PI * 0.48;
   bodyPivot.add(upperBeak);
 
   const lowerBeak = new THREE.Mesh(lowerBeakGeo, beakMat);
-  lowerBeak.position.set(0, -0.06, -0.63);
+  lowerBeak.position.set(0, 0.22, -0.66);
   lowerBeak.rotation.x = -Math.PI * 0.58;
   bodyPivot.add(lowerBeak);
 
-  // Articulated flapping wings (layered rounded feathers)
-  const wingGeo = new THREE.SphereGeometry(0.36, 10, 8);
-  const featherTipGeo = new THREE.ConeGeometry(0.11, 0.34, 5);
-  geometries.push(wingGeo, featherTipGeo);
+  // Soft outer shell/card feathers wrapping torso & crown for organic fluffy outline
+  const shellCardGeo = new THREE.PlaneGeometry(0.24, 0.34);
+  geometries.push(shellCardGeo);
+  const shellPositions: Array<[number, number, number, number, number, number]> = [
+    [-0.42, 0.06, 0.14, 0.2, -0.7, 0.4],
+    [0.42, 0.06, 0.14, 0.2, 0.7, -0.4],
+    [-0.28, 0.24, 0.36, 0.45, -0.35, 0.2],
+    [0.28, 0.24, 0.36, 0.45, 0.35, -0.2],
+    [0, 0.36, 0.28, 0.65, 0, 0],
+    [-0.3, -0.18, 0.32, -0.35, -0.4, 0.3],
+    [0.3, -0.18, 0.32, -0.35, 0.4, -0.3],
+    [0, -0.12, 0.48, -0.25, 0, 0]
+  ];
+  for (const [sx, sy, sz, rx, ry, rz] of shellPositions) {
+    const sc = new THREE.Mesh(shellCardGeo, featherShellMat);
+    sc.position.set(sx, sy, sz);
+    sc.rotation.set(rx, ry, rz);
+    bodyPivot.add(sc);
+  }
+
+  // Broad feathered wings with left/right pivots + alpha feather cards
+  const wingArmGeo = new THREE.SphereGeometry(0.26, 8, 8);
+  const featherBladeGeo = new THREE.PlaneGeometry(0.22, 0.56);
+  featherBladeGeo.rotateZ(Math.PI / 2);
+  featherBladeGeo.rotateX(Math.PI / 2);
+  geometries.push(wingArmGeo, featherBladeGeo);
 
   const buildWing = (side: -1 | 1): THREE.Group => {
     const pivot = new THREE.Group();
-    pivot.position.set(side * 0.46, 0.04, 0.04);
+    pivot.position.set(side * 0.42, 0.06, 0.04);
 
-    const mainWing = new THREE.Mesh(wingGeo, wingTipMat);
-    mainWing.position.set(side * 0.28, 0, 0.02);
-    mainWing.scale.set(1.25, 0.34, 0.78);
-    mainWing.castShadow = true;
-    pivot.add(mainWing);
+    const shoulder = new THREE.Mesh(wingArmGeo, yellowMat);
+    shoulder.position.set(side * 0.22, 0, 0);
+    shoulder.scale.set(1.1, 0.42, 0.88);
+    pivot.add(shoulder);
 
-    for (let i = 0; i < 3; i++) {
-      const tip = new THREE.Mesh(featherTipGeo, yellowMat);
-      tip.position.set(side * (0.55 + i * 0.06), -0.01, -0.08 + i * 0.12);
-      tip.rotation.z = -side * Math.PI * 0.48;
-      tip.rotation.y = side * (0.25 - i * 0.18);
-      pivot.add(tip);
+    // Fan of 8 overlapping alpha-masked feather cards
+    for (let i = 0; i < 8; i++) {
+      const t = i / 7;
+      const blade = new THREE.Mesh(featherBladeGeo, featherCardMat);
+      const span = 0.46 + (1 - Math.abs(t - 0.35)) * 0.26;
+      blade.scale.set(span / 0.56, 1, 0.95 + (1 - t) * 0.22);
+      blade.position.set(
+        side * (0.36 + (1 - t) * 0.22),
+        0.01 - t * 0.02,
+        -0.16 + t * 0.38
+      );
+      blade.rotation.y = side * (0.32 - t * 0.72);
+      blade.rotation.z = side * (0.06 - t * 0.08);
+      blade.castShadow = true;
+      pivot.add(blade);
     }
 
     return pivot;
@@ -173,19 +234,21 @@ export function createBirdModel(plushTexture: THREE.CanvasTexture): BirdVisualCo
   const rightWing = buildWing(1);
   bodyPivot.add(leftWing, rightWing);
 
-  // Tail fan (very visible from behind in 3rd-person chase cam!)
+  // Fan-shaped feathered tail (9 alpha-masked feather cards in a clean semicircle)
   const tailGroup = new THREE.Group();
-  tailGroup.position.set(0, 0.05, 0.58);
-  const tailFeatherGeo = new THREE.ConeGeometry(0.14, 0.44, 6);
-  geometries.push(tailFeatherGeo);
+  tailGroup.position.set(0, -0.02, 0.54);
+  const tailBladeGeo = new THREE.PlaneGeometry(0.18, 0.48);
+  tailBladeGeo.rotateX(Math.PI / 2);
+  geometries.push(tailBladeGeo);
 
-  const tailAngles = [-0.36, 0, 0.36];
-  for (const ang of tailAngles) {
-    const f = new THREE.Mesh(tailFeatherGeo, wingTipMat);
-    f.position.set(Math.sin(ang) * 0.16, 0.04, 0.12);
-    f.rotation.x = Math.PI * 0.42;
-    f.rotation.z = -ang;
-    f.scale.set(1, 1, 0.42);
+  for (let i = 0; i < 9; i++) {
+    const t = (i / 8) * 2 - 1; // -1 .. +1
+    const ang = t * 0.68;
+    const f = new THREE.Mesh(tailBladeGeo, featherCardMat);
+    f.position.set(Math.sin(ang) * 0.22, 0.02, Math.cos(ang) * 0.16);
+    f.rotation.y = -ang;
+    f.rotation.x = -0.18;
+    f.castShadow = true;
     tailGroup.add(f);
   }
   bodyPivot.add(tailGroup);

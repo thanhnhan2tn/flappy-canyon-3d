@@ -801,10 +801,32 @@ uniform float uTime;`
     const flangeGeo = new THREE.LatheGeometry(flangePoints, 28);
     const boreCapGeo = new THREE.CircleGeometry(1.12, 28);
     boreCapGeo.rotateX(-Math.PI / 2);
+    let boreTex: THREE.CanvasTexture | null = null;
+    if (typeof document !== 'undefined') {
+      const boreCanvas = document.createElement('canvas');
+      boreCanvas.width = 128;
+      boreCanvas.height = 128;
+      const bctx = boreCanvas.getContext('2d');
+      if (bctx) {
+        bctx.fillStyle = '#062914';
+        bctx.fillRect(0, 0, 128, 128);
+        const grad = bctx.createRadialGradient(82, 46, 6, 64, 64, 66);
+        grad.addColorStop(0.0, '#1d9149');
+        grad.addColorStop(0.5, '#0f5a2c');
+        grad.addColorStop(1.0, '#062914');
+        bctx.fillStyle = grad;
+        bctx.fillRect(0, 0, 128, 128);
+      }
+      boreTex = new THREE.CanvasTexture(boreCanvas);
+      boreTex.colorSpace = THREE.SRGBColorSpace;
+    }
     const boreMat = new THREE.MeshStandardMaterial({
-      color: 0x04160b,
-      roughness: 0.96,
-      metalness: 0.05
+      map: boreTex,
+      color: boreTex ? 0xffffff : 0x0d5228,
+      roughness: 0.42,
+      metalness: 0.14,
+      emissive: 0x062914,
+      emissiveIntensity: 0.18
     });
     const jointGeo = new THREE.CylinderGeometry(1.36, 1.36, 0.34, 24);
     const elbowGeo = new THREE.TorusGeometry(2.15, 1.18, 12, 16, Math.PI / 2);
@@ -819,7 +841,8 @@ uniform float uTime;`
       const bottomShaft = new THREE.Mesh(shaftGeo, this.pipeMaterial);
       const bottomFlange = new THREE.Mesh(flangeGeo, this.pipeFlangeMaterial);
       const bottomBore = new THREE.Mesh(boreCapGeo, boreMat);
-      bottomBore.position.y = -0.18;
+      bottomBore.position.y = -0.24;
+      bottomBore.receiveShadow = true;
       bottomFlange.add(bottomBore);
       const bottomJoint = new THREE.Mesh(jointGeo, this.pipeFlangeMaterial);
       const bottomElbow = new THREE.Mesh(elbowGeo, this.pipeMaterial);
@@ -844,7 +867,8 @@ uniform float uTime;`
       const topFlange = new THREE.Mesh(flangeGeo, this.pipeFlangeMaterial);
       topFlange.rotation.x = Math.PI;
       const topBore = new THREE.Mesh(boreCapGeo, boreMat);
-      topBore.position.y = -0.18;
+      topBore.position.y = -0.24;
+      topBore.receiveShadow = true;
       topFlange.add(topBore);
       const topJoint = new THREE.Mesh(jointGeo, this.pipeFlangeMaterial);
       const topElbow = new THREE.Mesh(elbowGeo, this.pipeMaterial);

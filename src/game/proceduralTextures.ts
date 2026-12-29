@@ -4,7 +4,6 @@ export interface ProceduralTexturePack {
   pipeColor: THREE.CanvasTexture;
   pipeBump: THREE.CanvasTexture;
   birdPlush: THREE.CanvasTexture;
-  featherCard: THREE.CanvasTexture;
   waterRipple: THREE.CanvasTexture;
   waterFoam: THREE.CanvasTexture;
   waterfallStream: THREE.CanvasTexture;
@@ -81,71 +80,31 @@ function createPipeBumpTexture(): THREE.CanvasTexture {
 function createBirdPlushTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(256, 256);
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#ffea4f');
-  grad.addColorStop(0.5, '#ffd426');
-  grad.addColorStop(1, '#efb012');
+  grad.addColorStop(0, '#ffe142');
+  grad.addColorStop(0.55, '#ffd024');
+  grad.addColorStop(1, '#f3a910');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Dense fuzzy plush fur/down micro-tufts matching reference video
-  for (let i = 0; i < 650; i++) {
-    const x = (i * 47 + (i % 7) * 13) % 256;
-    const y = (i * 73 + (i % 5) * 19) % 256;
-    const len = 5 + (i % 5);
-    ctx.strokeStyle = i % 2 === 0 ? 'rgba(255, 250, 200, 0.36)' : 'rgba(212, 136, 10, 0.22)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + ((i % 3) - 1) * 2.5, y + len);
-    ctx.stroke();
+  // Soft stylized plush feather scallops
+  for (let row = 0; row < 20; row++) {
+    for (let col = 0; col < 16; col++) {
+      const cx = col * 16 + (row % 2 === 0 ? 0 : 8);
+      const cy = row * 13;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8, 0.1 * Math.PI, 0.9 * Math.PI);
+      ctx.strokeStyle = 'rgba(255, 250, 195, 0.28)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy + 2, 7.5, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.strokeStyle = 'rgba(215, 138, 10, 0.14)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
   }
-  return wrapTexture(canvas, 3, 3, true);
-}
-
-function createFeatherCardTexture(): THREE.CanvasTexture {
-  const [canvas, ctx] = makeCanvas(128, 256);
-  ctx.clearRect(0, 0, 128, 256);
-
-  // Tapered golden-yellow feather blade with soft barbules & central rachis
-  const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#ffe95c');
-  grad.addColorStop(0.55, '#ffd024');
-  grad.addColorStop(1, '#e89d0c');
-
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.moveTo(64, 8);
-  ctx.quadraticCurveTo(118, 72, 104, 185);
-  ctx.quadraticCurveTo(88, 244, 64, 248);
-  ctx.quadraticCurveTo(40, 244, 24, 185);
-  ctx.quadraticCurveTo(10, 72, 64, 8);
-  ctx.closePath();
-  ctx.fill();
-
-  // Central feather shaft (rachis)
-  ctx.strokeStyle = 'rgba(255, 248, 200, 0.72)';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(64, 22);
-  ctx.lineTo(64, 242);
-  ctx.stroke();
-
-  // Subtle barb lines for plush feathery look
-  ctx.strokeStyle = 'rgba(205, 130, 8, 0.35)';
-  ctx.lineWidth = 1.6;
-  for (let y = 36; y < 228; y += 14) {
-    ctx.beginPath();
-    ctx.moveTo(64, y);
-    ctx.lineTo(24, y + 12);
-    ctx.moveTo(64, y);
-    ctx.lineTo(104, y + 12);
-    ctx.stroke();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return wrapTexture(canvas, 2, 2, true);
 }
 
 function createWaterRippleTexture(): THREE.CanvasTexture {
@@ -370,7 +329,6 @@ export function createProceduralTextures(): ProceduralTexturePack {
   const pipeColor = createPipeColorTexture();
   const pipeBump = createPipeBumpTexture();
   const birdPlush = createBirdPlushTexture();
-  const featherCard = createFeatherCardTexture();
   const waterRipple = createWaterRippleTexture();
   const waterFoam = createWaterFoamTexture();
   const waterfallStream = createWaterfallStreamTexture();
@@ -386,7 +344,6 @@ export function createProceduralTextures(): ProceduralTexturePack {
     pipeColor,
     pipeBump,
     birdPlush,
-    featherCard,
     waterRipple,
     waterFoam,
     waterfallStream,
@@ -403,7 +360,6 @@ export function createProceduralTextures(): ProceduralTexturePack {
     pipeColor,
     pipeBump,
     birdPlush,
-    featherCard,
     waterRipple,
     waterFoam,
     waterfallStream,

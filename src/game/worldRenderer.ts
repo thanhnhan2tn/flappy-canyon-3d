@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { BiomeAssetLoader } from './assetLoader';
 import {
   BIOMES,
   blendBiomes,
@@ -29,7 +28,6 @@ interface PipeVisualSlot {
   bottomJoint: THREE.Mesh;
   bottomElbow: THREE.Mesh;
   bottomAnchorArm: THREE.Mesh;
-  bottomRocks: THREE.Group;
   topShaft: THREE.Mesh;
   topFlange: THREE.Mesh;
   topJoint: THREE.Mesh;
@@ -118,9 +116,7 @@ export class WorldRenderer {
 
   private readonly canvas: HTMLCanvasElement;
   private readonly textures: ProceduralTexturePack;
-  private readonly assetLoader: BiomeAssetLoader;
   private readonly bird: BirdVisualController;
-  private activeAssetBiomeId = '';
 
   // Lighting & Sky
   private readonly sunLight: THREE.DirectionalLight;
@@ -138,11 +134,7 @@ export class WorldRenderer {
   private readonly waterUniforms = {
     uTime: { value: 0 },
     uWaveAmp: { value: 0.06 },
-    uHalfWidth: { value: 8.25 },
     uFresnelColor: { value: new THREE.Color(0xbce8df) }
-  };
-  private readonly reflUniforms = {
-    uTime: { value: 0 }
   };
   private readonly foamMesh: THREE.Mesh;
   private readonly foamMat: THREE.MeshBasicMaterial;
@@ -170,21 +162,24 @@ export class WorldRenderer {
   private readonly bankMat: THREE.MeshStandardMaterial;
   private readonly cliffMat: THREE.MeshStandardMaterial;
 
-  private readonly foliageCardsInst: THREE.InstancedMesh;
-  private readonly foliageCardMat: THREE.MeshStandardMaterial;
-  private readonly canyonCliffLeft: THREE.Mesh;
-  private readonly canyonCliffRight: THREE.Mesh;
+  private readonly treeTrunksInst: THREE.InstancedMesh;
+  private readonly treeCanopiesInst: THREE.InstancedMesh;
+  private readonly willowFrondsInst: THREE.InstancedMesh;
   private readonly flowerStemsInst: THREE.InstancedMesh;
   private readonly flowerBloomsInst: THREE.InstancedMesh;
+  private readonly cliffRocksInst: THREE.InstancedMesh;
   private readonly jungleArchesInst: THREE.InstancedMesh;
   private readonly lilyPadsInst: THREE.InstancedMesh;
   private readonly lotusFlowersInst: THREE.InstancedMesh;
+  private readonly snowPeaksInst: THREE.InstancedMesh;
+  private readonly snowCapsInst: THREE.InstancedMesh;
 
   private readonly treeSlots: PropSlot[] = [];
   private readonly flowerSlots: PropSlot[] = [];
   private readonly rockSlots: PropSlot[] = [];
   private readonly jungleSlots: PropSlot[] = [];
   private readonly lilySlots: PropSlot[] = [];
+  private readonly peakSlots: PropSlot[] = [];
 
   // Landmark & Atmospheric Feature Groups
   private readonly leftWaterfallGroup: THREE.Group;
@@ -262,8 +257,6 @@ export class WorldRenderer {
     this.camera.position.copy(this.camPos);
 
     this.textures = createProceduralTextures();
-    this.assetLoader = new BiomeAssetLoader();
-    this.assetLoader.preloadAll();
 
     // Lighting
     this.hemiLight = new THREE.HemisphereLight(0xb6e8ff, 0x3f7a4a, 1.05);
@@ -282,7 +275,7 @@ export class WorldRenderer {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Asset-Driven Sky Dome Panorama + sky-matched horizon
+    // Gradient Sky Dome (custom shader for buttery-smooth biome color lerping)
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -290,10 +283,7 @@ export class WorldRenderer {
       uniforms: {
         uTopColor: { value: new THREE.Color(0x4eaee8) },
         uHorizonColor: { value: new THREE.Color(0xdaf3ff) },
-        uSunDir: { value: new THREE.Vector3(0.32, 0.42, -0.85).normalize() },
-        uTime: { value: 0 },
-        uSkyTex: { value: null },
-        uHasSkyTex: { value: 0 }
+        uSunDir: { value: new THREE.Vector3(0.32, 0.42, -0.85).normalize() }
       },
       vertexShader: `
         varying vec3 vWorldDir;
@@ -307,26 +297,13 @@ export class WorldRenderer {
         uniform vec3 uTopColor;
         uniform vec3 uHorizonColor;
         uniform vec3 uSunDir;
-        uniform float uTime;
-        uniform sampler2D uSkyTex;
-        uniform float uHasSkyTex;
         varying vec3 vWorldDir;
-
         void main() {
-          vec3 dir = normalize(vWorldDir);
-          float h = clamp(dir.y * 1.35 + 0.08, 0.0, 1.0);
+          float h = clamp(vWorldDir.y * 1.35 + 0.08, 0.0, 1.0);
           vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.65));
-
-          if (uHasSkyTex > 0.5) {
-            float u = atan(dir.x, -dir.z) / 6.2831853 + 0.5;
-            float v = clamp(dir.y * 1.15 + 0.22, 0.02, 0.98);
-            vec3 texCol = texture2D(uSkyTex, vec2(u, v)).rgb;
-            col = mix(col, texCol, 0.88);
-          }
-
-          float sunDot = max(dot(dir, uSunDir), 0.0);
-          col += vec3(1.0, 0.96, 0.82) * pow(sunDot, 28.0) * 0.22;
-          col += vec3(1.0, 0.98, 0.9) * pow(sunDot, 180.0) * 0.34;
+          float sunDot = max(dot(normalize(vWorldDir), uSunDir), 0.0);
+          col += vec3(1.0, 0.96, 0.82) * pow(sunDot, 28.0) * 0.28;
+          col += vec3(1.0, 0.98, 0.9) * pow(sunDot, 180.0) * 0.42;
           gl_FragColor = vec4(col, 1.0);
         }
       `
@@ -334,8 +311,8 @@ export class WorldRenderer {
     this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(165, 24, 16), this.skyMat);
     this.scene.add(this.skyDome);
 
-    // Bird Model (left/right wing pivots + shell/card feathers)
-    this.bird = createBirdModel(this.textures.birdPlush, this.textures.featherCard);
+    // Bird Model
+    this.bird = createBirdModel(this.textures.birdPlush);
     this.scene.add(this.bird.root);
 
     // River Water + Rapids Foam + Bird Reflection Altitude Cue
@@ -353,7 +330,6 @@ export class WorldRenderer {
     this.waterMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.waterUniforms.uTime;
       shader.uniforms.uWaveAmp = this.waterUniforms.uWaveAmp;
-      shader.uniforms.uHalfWidth = this.waterUniforms.uHalfWidth;
       shader.uniforms.uFresnelColor = this.waterUniforms.uFresnelColor;
 
       shader.vertexShader = shader.vertexShader
@@ -378,37 +354,18 @@ transformed.z += (w1 + w2) * uWaveAmp;`
           '#include <common>',
           `#include <common>
 uniform float uTime;
-uniform float uHalfWidth;
 uniform vec3 uFresnelColor;
 varying vec2 vWaterPos;`
         )
         .replace(
           '#include <opaque_fragment>',
           `vec3 viewDirW = normalize(vViewPosition);
-float rippleX = sin(vWaterPos.x * 1.4 + uTime * 2.1) * 0.08;
-float rippleZ = cos(vWaterPos.y * 1.2 - uTime * 2.5) * 0.08;
-vec3 pNorm = normalize(normal + vec3(rippleX, rippleZ, 0.0));
-float fresnel = pow(clamp(1.0 - max(dot(pNorm, viewDirW), 0.0), 0.0, 1.0), 2.8);
-
-// Subtle shoreline foam only right at the bank edge (keep river center crystal-clear turquoise-emerald!)
-float edgeDist = abs(vWaterPos.x) - (uHalfWidth - 0.55);
-float shoreFoam = smoothstep(-0.35, 0.55, edgeDist + rippleX * 3.5) * 0.42;
-
-// Rich turquoise-blue sky & lush green bank reflection (no milky white washout)
-float shoreBand = smoothstep(4.2, 10.5, abs(vWaterPos.x) + rippleX * 10.0);
-float cloudWave = sin(vWaterPos.x * 0.32 + vWaterPos.y * 0.14 - uTime * 0.4) * cos(vWaterPos.y * 0.22 + uTime * 0.25);
-float cloudRefl = smoothstep(0.28, 0.72, cloudWave);
-vec3 skyRefl = mix(vec3(0.14, 0.58, 0.76), vec3(0.78, 0.94, 1.0), cloudRefl * 0.45);
-vec3 shoreRefl = vec3(0.10, 0.48, 0.28);
-vec3 envRefl = mix(skyRefl, shoreRefl, shoreBand * 0.78);
-
-// Crisp sunlit water caustics
-float g1 = sin(vWaterPos.x * 1.2 + vWaterPos.y * 0.24 + uTime * 1.8);
-float g2 = sin(vWaterPos.x * 0.7 - vWaterPos.y * 0.32 - uTime * 2.2 + g1 * 1.3);
-float spark = pow(clamp(g1 * g2, 0.0, 1.0), 12.0) * 0.16;
-
-outgoingLight = mix(outgoingLight, envRefl, clamp(0.08 + fresnel * 0.26, 0.0, 0.34));
-outgoingLight = mix(outgoingLight, vec3(0.90, 0.98, 1.0), shoreFoam) + vec3(0.95, 1.0, 0.95) * spark;
+float fresnel = pow(clamp(1.0 - max(dot(normalize(normal), viewDirW), 0.0), 0.0, 1.0), 3.2);
+float g1 = sin(vWaterPos.x * 1.15 + vWaterPos.y * 0.22 + uTime * 1.8);
+float g2 = sin(vWaterPos.x * 0.68 - vWaterPos.y * 0.34 - uTime * 2.3 + g1 * 1.4);
+float g3 = cos(vWaterPos.y * 0.16 + vWaterPos.x * 0.42 + uTime * 1.5);
+float spark = pow(clamp(g1 * g2 * 0.5 + g3 * 0.5, 0.0, 1.0), 10.0) * 0.16;
+outgoingLight = mix(outgoingLight, uFresnelColor, fresnel * 0.20) + vec3(1.0, 0.98, 0.88) * spark;
 #include <opaque_fragment>`
         );
     };
@@ -442,26 +399,6 @@ outgoingLight = mix(outgoingLight, vec3(0.90, 0.98, 1.0), shoreFoam) + vec3(0.95
       opacity: 0.94,
       depthWrite: false
     });
-    // Wave-distorted bird reflection shader
-    this.birdReflectionMat.onBeforeCompile = (shader) => {
-      shader.uniforms.uTime = this.reflUniforms.uTime;
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-uniform float uTime;`
-        )
-        .replace(
-          '#include <map_fragment>',
-          `#ifdef USE_MAP
-  vec2 wUv = vMapUv;
-  wUv.x += sin(vMapUv.y * 20.0 + uTime * 5.2) * 0.055;
-  wUv.y += cos(vMapUv.x * 14.0 - uTime * 4.1) * 0.035;
-  vec4 sampledDiffuseColor = texture2D( map, wUv );
-  diffuseColor *= sampledDiffuseColor;
-#endif`
-        );
-    };
     this.birdReflectionMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 5.4), this.birdReflectionMat);
     this.birdReflectionMesh.rotation.x = -Math.PI / 2;
     this.birdReflectionMesh.position.set(0, WATER_Y + 0.07, -4.4);
@@ -492,22 +429,7 @@ uniform float uTime;`
     this.guideGroup.add(this.guideRingTop, this.guideRingBottom, this.guideHalo);
     this.scene.add(this.guideGroup);
 
-    // Continuous Sloped 3D Riverbanks (NO BoxGeometry vertical side walls with stretched stripes!)
-    this.bankMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: this.textures.grassBank,
-      roughness: 0.88,
-      metalness: 0.0
-    });
-    this.cliffMat = new THREE.MeshStandardMaterial({
-      color: 0xb8bfb6,
-      map: this.textures.rockMoss,
-      roughness: 0.92,
-      metalness: 0.02,
-      side: THREE.DoubleSide
-    });
-
-    // Pooled Glossy Emerald Pipes with Flanges, Joints, Bolts & Curved Stems
+    // Pooled Glossy Emerald Pipes with Flanges, Joints, Bolts & L-Elbows
     this.pipeMaterial = new THREE.MeshStandardMaterial({
       color: 0x22d46e,
       map: this.textures.pipeColor,
@@ -538,66 +460,57 @@ uniform float uTime;`
     this.boltInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.boltInstanced.frustumCulled = false;
     this.scene.add(this.boltInstanced);
-    const makeSlopedBank = (side: -1 | 1): THREE.Mesh => {
-      const geo = new THREE.PlaneGeometry(26, 220, 10, 44);
-      geo.rotateX(-Math.PI / 2);
-      const pos = geo.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i); // -13 .. +13
-        const z = pos.getZ(i);
-        // Inner edge (closest to river at x = -side * 13) dips smoothly below water; outer edge rises gently
-        const distFromRiver = side === -1 ? 13 - x : x + 13; // 0 at river .. 26 outer
-        const t = Math.max(0, Math.min(1, distFromRiver / 26));
-        const roll = Math.sin(z * 0.07 + x * 0.15) * 0.22;
-        const y = -0.75 + Math.pow(t, 0.7) * 5.2 + roll * t;
-        pos.setY(i, y);
-      }
-      geo.computeVertexNormals();
-      const mesh = new THREE.Mesh(geo, this.bankMat);
-      mesh.position.set(side * 21, 0, -55);
-      mesh.receiveShadow = true;
-      return mesh;
-    };
-    this.bankLeft = makeSlopedBank(-1);
-    this.bankRight = makeSlopedBank(1);
+
+    // Continuous Riverbanks & Sloped Canyon Walls
+    this.bankMat = new THREE.MeshStandardMaterial({
+      color: 0x5cc452,
+      map: this.textures.grassBank,
+      roughness: 0.86,
+      metalness: 0.0
+    });
+    this.cliffMat = new THREE.MeshStandardMaterial({
+      color: 0x6e766b,
+      map: this.textures.rockMoss,
+      roughness: 0.92,
+      metalness: 0.02
+    });
+    const bankGeo = new THREE.BoxGeometry(28, 12, 220);
+    this.bankLeft = new THREE.Mesh(bankGeo, this.bankMat);
+    this.bankRight = new THREE.Mesh(bankGeo, this.bankMat);
+    this.bankLeft.rotation.z = -0.22;
+    this.bankRight.rotation.z = 0.22;
+    this.bankLeft.position.set(-22, -1.6, -55);
+    this.bankRight.position.set(22, -1.6, -55);
     this.scene.add(this.bankLeft, this.bankRight);
 
-    // Asset-Driven Camera-Facing Foliage Billboards (1 plane/tree facing +Z so zero edge-on slivers!)
-    const foliageGeo = new THREE.PlaneGeometry(7.6, 8.4);
-    this.foliageCardMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      alphaTest: 0.35,
-      side: THREE.DoubleSide,
+    // Instanced Biome Props
+    const trunkGeo = new THREE.CylinderGeometry(0.26, 0.42, 4.4, 7);
+    const trunkMat = new THREE.MeshStandardMaterial({
+      color: 0x6c4c2f,
+      map: this.textures.bark,
+      roughness: 0.92
+    });
+    const canopyGeo = new THREE.DodecahedronGeometry(2.1, 1);
+    const canopyMat = new THREE.MeshStandardMaterial({
+      color: 0x39a342,
       roughness: 0.82
     });
-    this.foliageCardsInst = new THREE.InstancedMesh(foliageGeo, this.foliageCardMat, 48);
-    this.foliageCardsInst.frustumCulled = false;
-    this.scene.add(this.foliageCardsInst);
+    this.treeTrunksInst = new THREE.InstancedMesh(trunkGeo, trunkMat, 48);
+    this.treeCanopiesInst = new THREE.InstancedMesh(canopyGeo, canopyMat, 48);
+    this.treeTrunksInst.frustumCulled = false;
+    this.treeCanopiesInst.frustumCulled = false;
+    this.scene.add(this.treeTrunksInst, this.treeCanopiesInst);
 
-    // 3D Sculpted Rocky Canyon Walls rising behind the tree line
-    const makeCliffWall = (side: -1 | 1): THREE.Mesh => {
-      const geo = new THREE.PlaneGeometry(220, 20, 44, 6);
-      // Plane lies in XY: X is length along Z, Y is height
-      geo.rotateY(side === -1 ? Math.PI / 2 : -Math.PI / 2);
-      const pos = geo.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        const y = pos.getY(i);
-        const z = pos.getZ(i);
-        const ridge =
-          Math.sin(z * 0.08 + y * 0.25) * 1.6 +
-          Math.cos(z * 0.21 - y * 0.3) * 0.9;
-        // Lean outward with height
-        const lean = (y + 10) * 0.22;
-        pos.setX(i, pos.getX(i) + side * (lean - ridge));
-      }
-      geo.computeVertexNormals();
-      const mesh = new THREE.Mesh(geo, this.cliffMat);
-      mesh.position.set(side * 22, 8.5, -55);
-      return mesh;
-    };
-    this.canyonCliffLeft = makeCliffWall(-1);
-    this.canyonCliffRight = makeCliffWall(1);
-    this.scene.add(this.canyonCliffLeft, this.canyonCliffRight);
+    // Drooping willow fronds (4 per tree canopy) weighted by biome.willows
+    const frondGeo = new THREE.PlaneGeometry(0.18, 2.3);
+    const frondMat = new THREE.MeshStandardMaterial({
+      color: 0x359a3e,
+      roughness: 0.84,
+      side: THREE.DoubleSide
+    });
+    this.willowFrondsInst = new THREE.InstancedMesh(frondGeo, frondMat, 48 * 4);
+    this.willowFrondsInst.frustumCulled = false;
+    this.scene.add(this.willowFrondsInst);
 
     const stemGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.6, 5);
     const stemMat = new THREE.MeshStandardMaterial({ color: 0x389c3b, roughness: 0.85 });
@@ -607,13 +520,18 @@ uniform float uTime;`
     this.flowerBloomsInst = new THREE.InstancedMesh(bloomGeo, bloomMat, 64);
     this.flowerStemsInst.frustumCulled = false;
     this.flowerBloomsInst.frustumCulled = false;
-    const flowerPalette = [0x5868ff, 0xff3b47, 0xffe63b, 0xff5cb0, 0xffffff, 0x8060ff];
+    const flowerPalette = [0xffe04a, 0xff7da8, 0xffffff, 0x9ce2ff, 0xffa748];
     const tmpCol = new THREE.Color();
     for (let i = 0; i < 64; i++) {
       tmpCol.setHex(flowerPalette[i % flowerPalette.length]);
       this.flowerBloomsInst.setColorAt(i, tmpCol);
     }
     this.scene.add(this.flowerStemsInst, this.flowerBloomsInst);
+
+    const cliffRockGeo = new THREE.DodecahedronGeometry(3.4, 1);
+    this.cliffRocksInst = new THREE.InstancedMesh(cliffRockGeo, this.cliffMat, 42);
+    this.cliffRocksInst.frustumCulled = false;
+    this.scene.add(this.cliffRocksInst);
 
     // Ancient Jungle Overhead Canopy Arches (Biome 3)
     const archGeo = new THREE.TorusGeometry(11.5, 1.35, 7, 18, Math.PI);
@@ -641,6 +559,17 @@ uniform float uTime;`
     this.lilyPadsInst.frustumCulled = false;
     this.lotusFlowersInst.frustumCulled = false;
     this.scene.add(this.lilyPadsInst, this.lotusFlowersInst);
+
+    // Distant Snow-Capped Alpine Peaks (Biome 4, 5)
+    const peakGeo = new THREE.ConeGeometry(16, 36, 6);
+    const peakMat = new THREE.MeshStandardMaterial({ color: 0x5c758a, roughness: 0.92 });
+    const capGeo = new THREE.ConeGeometry(7.2, 14, 6);
+    const capMat = new THREE.MeshStandardMaterial({ color: 0xf4faff, roughness: 0.65 });
+    this.snowPeaksInst = new THREE.InstancedMesh(peakGeo, peakMat, 12);
+    this.snowCapsInst = new THREE.InstancedMesh(capGeo, capMat, 12);
+    this.snowPeaksInst.frustumCulled = false;
+    this.snowCapsInst.frustumCulled = false;
+    this.scene.add(this.snowPeaksInst, this.snowCapsInst);
 
     this.initPropSlots();
 
@@ -780,9 +709,8 @@ uniform float uTime;`
     const flangeGeo = new THREE.CylinderGeometry(1.48, 1.48, 0.72, 20);
     const jointGeo = new THREE.CylinderGeometry(1.36, 1.36, 0.34, 20);
     const elbowGeo = new THREE.TorusGeometry(2.15, 1.18, 12, 16, Math.PI / 2);
-    const armGeo = new THREE.CylinderGeometry(1.16, 1.16, 26.0, 14);
+    const armGeo = new THREE.CylinderGeometry(1.16, 1.16, 36.0, 14);
     armGeo.rotateZ(Math.PI / 2);
-    const baseRockGeo = new THREE.DodecahedronGeometry(0.95, 1);
 
     for (let i = 0; i < PIPE_POOL_SIZE; i++) {
       const group = new THREE.Group();
@@ -793,21 +721,6 @@ uniform float uTime;`
       const bottomJoint = new THREE.Mesh(jointGeo, this.pipeFlangeMaterial);
       const bottomElbow = new THREE.Mesh(elbowGeo, this.pipeMaterial);
       const bottomAnchorArm = new THREE.Mesh(armGeo, this.pipeMaterial);
-
-      const bottomRocks = new THREE.Group();
-      const rockOffsets: Array<[number, number, number, number]> = [
-        [-1.15, 0.25, 0.55, 1.0],
-        [1.1, 0.22, 0.45, 0.92],
-        [-0.45, 0.32, -1.1, 0.85],
-        [0.75, 0.28, -0.95, 0.96]
-      ];
-      for (const [rx, ry, rz, rs] of rockOffsets) {
-        const r = new THREE.Mesh(baseRockGeo, this.cliffMat);
-        r.position.set(rx, ry, rz);
-        r.scale.set(rs * 1.15, rs * 0.72, rs * 1.05);
-        r.rotation.set(rx * 0.4, rz * 0.7, 0);
-        bottomRocks.add(r);
-      }
 
       const topShaft = new THREE.Mesh(shaftGeo, this.pipeMaterial);
       const topFlange = new THREE.Mesh(flangeGeo, this.pipeFlangeMaterial);
@@ -826,7 +739,6 @@ uniform float uTime;`
         bottomJoint,
         bottomElbow,
         bottomAnchorArm,
-        bottomRocks,
         topShaft,
         topFlange,
         topJoint,
@@ -842,7 +754,6 @@ uniform float uTime;`
         bottomJoint,
         bottomElbow,
         bottomAnchorArm,
-        bottomRocks,
         topShaft,
         topFlange,
         topJoint,
@@ -875,6 +786,7 @@ uniform float uTime;`
     pushSlots(this.rockSlots, 42, 150, 0.6, 6.2);
     pushSlots(this.jungleSlots, 14, 155, 0, 0);
     pushSlots(this.lilySlots, 36, 130, 2.8, 9.5);
+    pushSlots(this.peakSlots, 12, 160, 20, 38);
   }
 
   private buildWaterfall(side: -1 | 1): THREE.Group {
@@ -1196,49 +1108,14 @@ uniform float uTime;`
     setColorFromRgb(this.skyMat.uniforms.uTopColor.value as THREE.Color, b.skyTop);
     setColorFromRgb(this.skyMat.uniforms.uHorizonColor.value as THREE.Color, b.skyHorizon);
 
-    setColorFromRgb(this.fog.color, b.skyHorizon);
+    setColorFromRgb(this.fog.color, b.fogColor);
     this.fog.near = b.fogNear;
     this.fog.far = b.fogFar;
 
     setColorFromRgb(this.waterMat.color, b.waterShallow);
     setColorFromRgb(this.waterMat.emissive, b.waterDeep);
-    setColorFromRgb(this.waterUniforms.uFresnelColor.value, b.skyHorizon);
-    this.waterUniforms.uHalfWidth.value = b.canyonWidth * 0.5;
-    this.foamMat.opacity = 0.03 + b.waterFoam * 0.24;
-
-    // Bind Asset-Driven Biome Textures (no sphere/cone fallback)
-    if (this.activeAssetBiomeId !== b.id) {
-      const bundle = this.assetLoader.getBundle(b.id);
-      if (bundle) {
-        this.activeAssetBiomeId = b.id;
-        if (bundle.skyPanorama) {
-          this.skyMat.uniforms.uSkyTex.value = bundle.skyPanorama;
-          this.skyMat.uniforms.uHasSkyTex.value = 1;
-        } else {
-          this.skyMat.uniforms.uHasSkyTex.value = 0;
-        }
-        if (bundle.foliageCard && this.foliageCardMat.map !== bundle.foliageCard) {
-          this.foliageCardMat.map = bundle.foliageCard;
-          this.foliageCardMat.needsUpdate = true;
-        }
-        if (bundle.cliffCard && this.cliffMat.map !== bundle.cliffCard) {
-          this.cliffMat.map = bundle.cliffCard;
-          this.cliffMat.needsUpdate = true;
-        }
-        if (bundle.meadowTexture && this.bankMat.map !== bundle.meadowTexture) {
-          this.bankMat.map = bundle.meadowTexture;
-          this.bankMat.needsUpdate = true;
-        }
-        if (bundle.waterNormal && this.waterMat.normalMap !== bundle.waterNormal) {
-          this.waterMat.normalMap = bundle.waterNormal;
-          this.waterMat.needsUpdate = true;
-        }
-        if (bundle.waterFoam && this.foamMat.map !== bundle.waterFoam) {
-          this.foamMat.map = bundle.waterFoam;
-          this.foamMat.needsUpdate = true;
-        }
-      }
-    }
+    setColorFromRgb(this.waterUniforms.uFresnelColor.value, b.fogColor);
+    this.foamMat.opacity = 0.08 + b.waterFoam * 0.56;
 
     setColorFromRgb(this.sunLight.color, b.sunColor);
     this.sunLight.intensity = b.sunIntensity;
@@ -1317,31 +1194,16 @@ uniform float uTime;`
 
     // 4. Follow sky, water, sunlight, and canyon banks along birdZ
     this.skyDome.position.set(0, 0, input.birdZ);
-    this.skyMat.uniforms.uTime.value = input.elapsed;
     this.waterGroup.position.set(0, 0, input.birdZ);
     this.waterUniforms.uTime.value = input.elapsed;
-    this.reflUniforms.uTime.value = input.elapsed;
-    if (this.waterMat.normalMap) {
-      this.waterMat.normalMap.offset.y = (-input.birdZ / 220) * this.waterMat.normalMap.repeat.y + input.elapsed * 0.25;
-    }
-    this.textures.waterRipple.offset.y = (-input.birdZ / 220) * this.textures.waterRipple.repeat.y + input.elapsed * 0.22;
-    this.textures.waterFoam.offset.y = (-input.birdZ / 220) * this.textures.waterFoam.repeat.y + input.elapsed * 0.55;
+    this.textures.waterRipple.offset.y = -input.birdZ * 0.065 + input.elapsed * 0.35;
+    this.textures.waterFoam.offset.y = -input.birdZ * 0.08 + input.elapsed * 0.95;
     this.textures.waterfallStream.offset.y = input.elapsed * 1.65;
-
-    // Lock meadow & cliff UV scroll cleanly to world Z so banks never slide backward!
-    if (this.bankMat.map) {
-      this.bankMat.map.offset.y = (-input.birdZ / 220) * this.bankMat.map.repeat.y;
-    }
-    if (this.cliffMat.map) {
-      this.cliffMat.map.offset.x = (-input.birdZ / 220) * this.cliffMat.map.repeat.x;
-    }
+    this.textures.grassBank.offset.y = -input.birdZ * 0.055;
 
     const halfWidth = this.currentBiome.canyonWidth * 0.5;
-    this.bankLeft.position.set(-(halfWidth + 12.2), 0, input.birdZ - 55);
-    this.bankRight.position.set(halfWidth + 12.2, 0, input.birdZ - 55);
-    const cliffY = 4.5 + this.currentBiome.gorgeCliffs * 4.5;
-    this.canyonCliffLeft.position.set(-(halfWidth + 13.5), cliffY, input.birdZ - 55);
-    this.canyonCliffRight.position.set(halfWidth + 13.5, cliffY, input.birdZ - 55);
+    this.bankLeft.position.set(-(halfWidth + 13.2), -1.4, input.birdZ - 55);
+    this.bankRight.position.set(halfWidth + 13.2, -1.4, input.birdZ - 55);
 
     this.sunLight.position.set(16, 28, input.birdZ + 12);
     this.sunLight.target.position.set(0, 4, input.birdZ - 20);
@@ -1387,35 +1249,35 @@ uniform float uTime;`
       const gapTop = pipe.gapY + pipe.gapSize * 0.5;
       const flangeH = pipe.flangeHeight;
 
-      // Bottom pipe vertical shaft rising out of mossy rocks + low bank elbow
+      // Bottom pipe vertical shaft from water to mouth flange
       const bottomShaftHeight = Math.max(0.5, gapBottom - flangeH + 2.4);
       slot.bottomShaft.scale.set(1, bottomShaftHeight, 1);
       slot.bottomShaft.position.set(0, -2.4 + bottomShaftHeight * 0.5, 0);
 
       slot.bottomFlange.position.set(0, gapBottom - flangeH * 0.5, 0);
       slot.bottomJoint.position.set(0, Math.max(0.5, gapBottom * 0.45), 0);
-      slot.bottomRocks.position.set(0, WATER_Y, 0);
-      slot.bottomRocks.rotation.y = pipe.index * 1.1;
 
+      // L-elbow anchoring bottom pipe horizontally deep into canyon bank
       const bSide = pipe.elbowSide;
-      const bElbowY = Math.max(0.35, Math.min(gapBottom - 1.5, 0.85));
+      const bElbowY = Math.max(0.65, Math.min(gapBottom - 1.5, 1.35));
       slot.bottomElbow.position.set(bSide * 2.15, bElbowY, 0);
       slot.bottomElbow.rotation.set(0, 0, bSide === 1 ? Math.PI : Math.PI * 1.5);
-      slot.bottomAnchorArm.position.set(bSide * (2.15 + 13.0), bElbowY - 2.15, 0);
+      slot.bottomAnchorArm.position.set(bSide * (2.15 + 18.0), bElbowY - 2.15, 0);
 
-      // Top pipe vertical shaft + high L-elbow plugging into side cliff wall (out of central view)
-      const topElbowY = Math.min(14.8, Math.max(12.2, gapTop + 3.8));
-      const topShaftHeight = Math.max(1.2, topElbowY - (gapTop + flangeH));
+      // Top pipe vertical shaft from mouth flange up into canopy/cliff elbow
+      const topElbowY = Math.min(13.6, gapTop + 3.2);
+      const topShaftHeight = Math.max(1.0, topElbowY - (gapTop + flangeH));
       slot.topShaft.scale.set(1, topShaftHeight, 1);
       slot.topShaft.position.set(0, gapTop + flangeH + topShaftHeight * 0.5, 0);
 
       slot.topFlange.position.set(0, gapTop + flangeH * 0.5, 0);
       slot.topJoint.position.set(0, gapTop + flangeH + topShaftHeight * 0.52, 0);
 
+      // Opposite side L-elbow anchoring top pipe deep into upper cliff/canopy wall
       const tSide = -pipe.elbowSide;
       slot.topElbow.position.set(tSide * 2.15, topElbowY, 0);
       slot.topElbow.rotation.set(0, 0, tSide === 1 ? Math.PI * 0.5 : 0);
-      slot.topAnchorArm.position.set(tSide * (2.15 + 13.0), topElbowY + 2.15, 0);
+      slot.topAnchorArm.position.set(tSide * (2.15 + 18.0), topElbowY + 2.15, 0);
 
       // Place 12 bolts around bottom flange + 12 bolts around top flange
       const boltRadius = pipe.flangeRadius + 0.03;
@@ -1476,8 +1338,9 @@ uniform float uTime;`
     const b = this.currentBiome;
     const qualityMult = this.currentQuality === 'low' ? 0.55 : this.currentQuality === 'medium' ? 0.8 : 1.0;
 
-    // 1. Camera-facing Alpha-Masked Foliage Billboards (zero edge-on slivers!)
+    // 1. Trees / Willows along banks + drooping fronds
     const activeTrees = Math.floor(this.treeSlots.length * qualityMult);
+    const showFronds = b.willows > 0.05;
     for (let i = 0; i < this.treeSlots.length; i++) {
       const s = this.treeSlots[i];
       s.z = this.recycleZ(s.z, birdZ, 145);
@@ -1485,22 +1348,63 @@ uniform float uTime;`
         this.dummy.position.set(0, -500, 0);
         this.dummy.scale.set(0.001, 0.001, 0.001);
         this.dummy.updateMatrix();
-        this.foliageCardsInst.setMatrixAt(i, this.dummy.matrix);
+        this.treeTrunksInst.setMatrixAt(i, this.dummy.matrix);
+        this.treeCanopiesInst.setMatrixAt(i, this.dummy.matrix);
+        for (let f = 0; f < 4; f++) {
+          this.willowFrondsInst.setMatrixAt(i * 4 + f, this.dummy.matrix);
+        }
         continue;
       }
       const x = s.side * (halfWidth + 1.8 + s.offsetX);
-      const treeScale = s.scale * (0.9 + b.willows * 0.35 + b.jungleCanopy * 0.5);
-      const sway = Math.sin(elapsed * 1.6 + s.seed * 12) * 0.05;
-      // Always face toward camera (+Z) with only subtle ±0.18 rad yaw so no edge-on sliver ever appears
-      const subtleYaw = (s.seed - 0.5) * 0.36;
-
-      this.dummy.position.set(x, 3.8 * treeScale, s.z);
-      this.dummy.rotation.set(sway * 0.4, subtleYaw, sway);
-      this.dummy.scale.set(treeScale, treeScale, 1);
+      const treeScale = s.scale * (0.72 + b.willows * 0.45 + b.jungleCanopy * 0.65);
+      this.dummy.position.set(x, 2.2 * treeScale, s.z);
+      this.dummy.rotation.set(0, s.rotY, s.side * -0.08);
+      this.dummy.scale.set(treeScale, treeScale * 1.15, treeScale);
       this.dummy.updateMatrix();
-      this.foliageCardsInst.setMatrixAt(i, this.dummy.matrix);
+      this.treeTrunksInst.setMatrixAt(i, this.dummy.matrix);
+
+      // Canopy slightly leaning over the stream (weeping willow silhouette)
+      const sway = Math.sin(elapsed * 1.6 + s.seed * 12) * 0.12;
+      const canopyX = x - s.side * (0.55 + b.willows * 0.85);
+      const canopyY = 4.8 * treeScale;
+      this.dummy.position.set(canopyX, canopyY, s.z);
+      this.dummy.rotation.set(sway, s.rotY, sway * 0.7);
+      this.dummy.scale.set(
+        treeScale * (1.1 + b.willows * 0.35),
+        treeScale * (0.95 + b.willows * 0.2),
+        treeScale * 1.15
+      );
+      this.dummy.updateMatrix();
+      this.treeCanopiesInst.setMatrixAt(i, this.dummy.matrix);
+
+      // 4 hanging drooping fronds per willow canopy
+      for (let f = 0; f < 4; f++) {
+        if (!showFronds) {
+          this.dummy.position.set(0, -500, 0);
+          this.dummy.scale.set(0.001, 0.001, 0.001);
+          this.dummy.updateMatrix();
+          this.willowFrondsInst.setMatrixAt(i * 4 + f, this.dummy.matrix);
+          continue;
+        }
+        const fAng = (f / 4) * Math.PI * 1.2 - 0.6 + s.seed * 2.0;
+        const fx = canopyX - s.side * (0.8 + Math.cos(fAng) * 0.65) * treeScale;
+        const fz = s.z + Math.sin(fAng) * 1.35 * treeScale;
+        const fy = canopyY - 1.15 * treeScale;
+        const frondSway = Math.sin(elapsed * 2.1 + s.seed * 14 + f * 1.3) * 0.18;
+        this.dummy.position.set(fx, fy, fz);
+        this.dummy.rotation.set(frondSway * 0.6, s.rotY + f * 0.7, frondSway);
+        this.dummy.scale.set(
+          treeScale * (0.85 + b.willows * 0.35),
+          treeScale * b.willows * (0.85 + (f % 2) * 0.25),
+          1
+        );
+        this.dummy.updateMatrix();
+        this.willowFrondsInst.setMatrixAt(i * 4 + f, this.dummy.matrix);
+      }
     }
-    this.foliageCardsInst.instanceMatrix.needsUpdate = true;
+    this.treeTrunksInst.instanceMatrix.needsUpdate = true;
+    this.treeCanopiesInst.instanceMatrix.needsUpdate = true;
+    this.willowFrondsInst.instanceMatrix.needsUpdate = true;
 
     // 2. Wildflowers
     const flowerWeight = b.wildflowers;
@@ -1530,6 +1434,21 @@ uniform float uTime;`
     }
     this.flowerStemsInst.instanceMatrix.needsUpdate = true;
     this.flowerBloomsInst.instanceMatrix.needsUpdate = true;
+
+    // 3. Gorge Cliff Rocks & Mossy Boulders
+    const cliffWeight = Math.max(0.25, b.gorgeCliffs);
+    for (let i = 0; i < this.rockSlots.length; i++) {
+      const s = this.rockSlots[i];
+      s.z = this.recycleZ(s.z, birdZ, 150);
+      const x = s.side * (halfWidth + 2.4 + s.offsetX * 1.2);
+      const heightMult = 0.75 + cliffWeight * 2.4;
+      this.dummy.position.set(x, 1.8 * heightMult, s.z);
+      this.dummy.rotation.set(s.seed * 0.5, s.rotY, 0);
+      this.dummy.scale.set(s.scale * 1.25, s.scale * heightMult, s.scale * 1.45);
+      this.dummy.updateMatrix();
+      this.cliffRocksInst.setMatrixAt(i, this.dummy.matrix);
+    }
+    this.cliffRocksInst.instanceMatrix.needsUpdate = true;
 
     // 4. Ancient Jungle Overhead Vine Canopy Tunnel (Biome 3)
     for (let i = 0; i < this.jungleSlots.length; i++) {
@@ -1586,7 +1505,37 @@ uniform float uTime;`
     this.lilyPadsInst.instanceMatrix.needsUpdate = true;
     this.lotusFlowersInst.instanceMatrix.needsUpdate = true;
 
-    // 6. Landmarks positioned cleanly ahead of bird
+    // 6. Distant Snow-Capped Alpine Peaks (Biome 4 & 5)
+    for (let i = 0; i < this.peakSlots.length; i++) {
+      const s = this.peakSlots[i];
+      if (b.snowPeaks < 0.05) {
+        this.dummy.position.set(0, -500, 0);
+        this.dummy.scale.set(0.001, 0.001, 0.001);
+        this.dummy.updateMatrix();
+        this.snowPeaksInst.setMatrixAt(i, this.dummy.matrix);
+        this.snowCapsInst.setMatrixAt(i, this.dummy.matrix);
+        continue;
+      }
+      const angle = ((i / this.peakSlots.length) - 0.5) * 1.85;
+      const dist = 88 + (i % 3) * 14;
+      const px = Math.sin(angle) * dist;
+      const pz = birdZ - Math.cos(angle) * dist;
+      const ps = (0.75 + s.seed * 0.75) * b.snowPeaks;
+      this.dummy.position.set(px, 14 * ps, pz);
+      this.dummy.rotation.set(0, s.rotY, 0);
+      this.dummy.scale.set(ps * 1.25, ps, ps * 1.25);
+      this.dummy.updateMatrix();
+      this.snowPeaksInst.setMatrixAt(i, this.dummy.matrix);
+
+      this.dummy.position.set(px, 25.5 * ps, pz);
+      this.dummy.scale.set(ps * 1.26, ps * 1.02, ps * 1.26);
+      this.dummy.updateMatrix();
+      this.snowCapsInst.setMatrixAt(i, this.dummy.matrix);
+    }
+    this.snowPeaksInst.instanceMatrix.needsUpdate = true;
+    this.snowCapsInst.instanceMatrix.needsUpdate = true;
+
+    // 7. Landmarks positioned cleanly ahead of bird
     const waterfallZ = birdZ - 34;
     this.leftWaterfallGroup.position.set(-(halfWidth + 2.2), 0, waterfallZ);
     this.rightWaterfallGroup.position.set(halfWidth + 2.2, 0, waterfallZ - 6);
@@ -1784,11 +1733,11 @@ uniform float uTime;`
       return;
     }
 
-    // Standard 3rd-person chase camera: positioned low, level with the bird's body, looking straight at next pipe gap!
+    // Standard 3rd-person chase camera: aligned close to bird altitude, looking straight at next pipe gap center!
     const targetGapY = input.nextPipe ? input.nextPipe.gapY : 5.4;
     const targetGapZ = input.nextPipe ? input.nextPipe.z : input.birdZ - CAMERA_LOOK_AHEAD_Z;
 
-    const desiredCamY = THREE.MathUtils.clamp(input.birdY + 0.42, 2.0, 11.2);
+    const desiredCamY = THREE.MathUtils.clamp(input.birdY * 0.78 + 1.45, 2.5, 11.4);
     const desiredCamZ = input.birdZ + CAMERA_BACK_OFFSET;
     const desiredCamX = Math.sin(input.elapsed * 0.85) * (input.phase === 'ready' ? 0.35 : 0.08);
 
@@ -1819,7 +1768,6 @@ uniform float uTime;`
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.bird.dispose();
     this.textures.dispose();
-    this.assetLoader.dispose();
     this.renderer.dispose();
     if (this.canvas.parentElement) {
       this.canvas.parentElement.removeChild(this.canvas);

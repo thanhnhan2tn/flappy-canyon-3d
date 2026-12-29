@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { BiomeAssetLoader } from './assetLoader';
 import {
   BIOMES,
@@ -185,6 +186,13 @@ export class WorldRenderer {
   private readonly rockSlots: PropSlot[] = [];
   private readonly jungleSlots: PropSlot[] = [];
   private readonly lilySlots: PropSlot[] = [];
+
+  // Real 3D Blender GLB Environment Pools (keeping Three.js bird & pipes)
+  private readonly blenderEnvGroup = new THREE.Group();
+  private readonly blenderTrees: Array<{ obj: THREE.Object3D; z: number; side: -1 | 1; offsetX: number; scale: number; seed: number }> = [];
+  private readonly blenderCliffs: Array<{ obj: THREE.Object3D; z: number; side: -1 | 1; scale: number; rotY: number }> = [];
+  private readonly blenderBoulders: Array<{ obj: THREE.Object3D; z: number; side: -1 | 1; offsetX: number; scale: number; rotY: number }> = [];
+  private readonly blenderFlowers: Array<{ obj: THREE.Object3D; z: number; side: -1 | 1; offsetX: number; scale: number; rotY: number }> = [];
 
   // Landmark & Atmospheric Feature Groups
   private readonly leftWaterfallGroup: THREE.Group;
@@ -467,28 +475,29 @@ uniform float uTime;`
     this.birdReflectionMesh.position.set(0, WATER_Y + 0.07, -4.4);
     this.scene.add(this.birdReflectionMesh);
 
-    // Target Pipe #N Pale-Gold Mouth Rim Highlight / Guide Ring
+    // Target Pipe #N Pale-Gold Mouth Rim Highlight / Guide Ring (subtle, fades out when close)
     this.guideGroup = new THREE.Group();
     this.guideMat = new THREE.MeshBasicMaterial({
       color: 0xfff099,
       transparent: true,
-      opacity: 0.78,
-      depthWrite: false
+      opacity: 0.28,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
     });
     this.guideHaloMat = new THREE.MeshBasicMaterial({
       map: this.textures.softGlow,
       color: 0xffe878,
       transparent: true,
-      opacity: 0.09,
+      opacity: 0.05,
       depthWrite: false,
       blending: THREE.AdditiveBlending
     });
-    const ringGeo = new THREE.TorusGeometry(1.56, 0.085, 10, 28);
+    const ringGeo = new THREE.TorusGeometry(1.49, 0.026, 8, 28);
     this.guideRingTop = new THREE.Mesh(ringGeo, this.guideMat);
     this.guideRingTop.rotation.x = Math.PI / 2;
     this.guideRingBottom = new THREE.Mesh(ringGeo, this.guideMat);
     this.guideRingBottom.rotation.x = Math.PI / 2;
-    this.guideHalo = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 3.8), this.guideHaloMat);
+    this.guideHalo = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 3.4), this.guideHaloMat);
     this.guideGroup.add(this.guideRingTop, this.guideRingBottom, this.guideHalo);
     this.scene.add(this.guideGroup);
 
@@ -598,6 +607,8 @@ uniform float uTime;`
     this.canyonCliffLeft = makeCliffWall(-1);
     this.canyonCliffRight = makeCliffWall(1);
     this.scene.add(this.canyonCliffLeft, this.canyonCliffRight);
+    this.scene.add(this.blenderEnvGroup);
+    this.loadBlenderEnvironmentModels();
 
     const stemGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.6, 5);
     const stemMat = new THREE.MeshStandardMaterial({ color: 0x389c3b, roughness: 0.85 });
@@ -776,9 +787,26 @@ uniform float uTime;`
   }
 
   private initPipePool(): void {
-    const shaftGeo = new THREE.CylinderGeometry(1.25, 1.25, 1, 20);
-    const flangeGeo = new THREE.CylinderGeometry(1.48, 1.48, 0.72, 20);
-    const jointGeo = new THREE.CylinderGeometry(1.36, 1.36, 0.34, 20);
+    const shaftGeo = new THREE.CylinderGeometry(1.25, 1.25, 1, 28);
+    // Hollow pipe collar/flange with beveled lip and recessed inner bore
+    const flangePoints = [
+      new THREE.Vector2(1.11, -0.36),
+      new THREE.Vector2(1.48, -0.36),
+      new THREE.Vector2(1.48, 0.30),
+      new THREE.Vector2(1.43, 0.36),
+      new THREE.Vector2(1.16, 0.36),
+      new THREE.Vector2(1.11, 0.30),
+      new THREE.Vector2(1.11, -0.36)
+    ];
+    const flangeGeo = new THREE.LatheGeometry(flangePoints, 28);
+    const boreCapGeo = new THREE.CircleGeometry(1.12, 28);
+    boreCapGeo.rotateX(-Math.PI / 2);
+    const boreMat = new THREE.MeshStandardMaterial({
+      color: 0x04160b,
+      roughness: 0.96,
+      metalness: 0.05
+    });
+    const jointGeo = new THREE.CylinderGeometry(1.36, 1.36, 0.34, 24);
     const elbowGeo = new THREE.TorusGeometry(2.15, 1.18, 12, 16, Math.PI / 2);
     const armGeo = new THREE.CylinderGeometry(1.16, 1.16, 26.0, 14);
     armGeo.rotateZ(Math.PI / 2);
@@ -790,6 +818,9 @@ uniform float uTime;`
 
       const bottomShaft = new THREE.Mesh(shaftGeo, this.pipeMaterial);
       const bottomFlange = new THREE.Mesh(flangeGeo, this.pipeFlangeMaterial);
+      const bottomBore = new THREE.Mesh(boreCapGeo, boreMat);
+      bottomBore.position.y = -0.18;
+      bottomFlange.add(bottomBore);
       const bottomJoint = new THREE.Mesh(jointGeo, this.pipeFlangeMaterial);
       const bottomElbow = new THREE.Mesh(elbowGeo, this.pipeMaterial);
       const bottomAnchorArm = new THREE.Mesh(armGeo, this.pipeMaterial);
@@ -811,6 +842,10 @@ uniform float uTime;`
 
       const topShaft = new THREE.Mesh(shaftGeo, this.pipeMaterial);
       const topFlange = new THREE.Mesh(flangeGeo, this.pipeFlangeMaterial);
+      topFlange.rotation.x = Math.PI;
+      const topBore = new THREE.Mesh(boreCapGeo, boreMat);
+      topBore.position.y = -0.18;
+      topFlange.add(topBore);
       const topJoint = new THREE.Mesh(jointGeo, this.pipeFlangeMaterial);
       const topElbow = new THREE.Mesh(elbowGeo, this.pipeMaterial);
       const topAnchorArm = new THREE.Mesh(armGeo, this.pipeMaterial);
@@ -1197,26 +1232,21 @@ uniform float uTime;`
     setColorFromRgb(this.skyMat.uniforms.uHorizonColor.value as THREE.Color, b.skyHorizon);
 
     setColorFromRgb(this.fog.color, b.skyHorizon);
-    this.fog.near = b.fogNear;
-    this.fog.far = b.fogFar;
+    this.fog.near = b.fogNear * 1.45;
+    this.fog.far = b.fogFar * 1.25;
 
     setColorFromRgb(this.waterMat.color, b.waterShallow);
     setColorFromRgb(this.waterMat.emissive, b.waterDeep);
     setColorFromRgb(this.waterUniforms.uFresnelColor.value, b.skyHorizon);
     this.waterUniforms.uHalfWidth.value = b.canyonWidth * 0.5;
-    this.foamMat.opacity = 0.03 + b.waterFoam * 0.24;
+    this.foamMat.opacity = 0.0;
 
-    // Bind Asset-Driven Biome Textures (no sphere/cone fallback)
+    // Bind Asset-Driven Biome Textures (keep harmonious sky gradient & clean grass color matching Blender GLBs)
     if (this.activeAssetBiomeId !== b.id) {
       const bundle = this.assetLoader.getBundle(b.id);
       if (bundle) {
         this.activeAssetBiomeId = b.id;
-        if (bundle.skyPanorama) {
-          this.skyMat.uniforms.uSkyTex.value = bundle.skyPanorama;
-          this.skyMat.uniforms.uHasSkyTex.value = 1;
-        } else {
-          this.skyMat.uniforms.uHasSkyTex.value = 0;
-        }
+        this.skyMat.uniforms.uHasSkyTex.value = 0;
         if (bundle.foliageCard && this.foliageCardMat.map !== bundle.foliageCard) {
           this.foliageCardMat.map = bundle.foliageCard;
           this.foliageCardMat.needsUpdate = true;
@@ -1225,8 +1255,8 @@ uniform float uTime;`
           this.cliffMat.map = bundle.cliffCard;
           this.cliffMat.needsUpdate = true;
         }
-        if (bundle.meadowTexture && this.bankMat.map !== bundle.meadowTexture) {
-          this.bankMat.map = bundle.meadowTexture;
+        if (this.bankMat.map !== null) {
+          this.bankMat.map = null;
           this.bankMat.needsUpdate = true;
         }
         if (bundle.waterNormal && this.waterMat.normalMap !== bundle.waterNormal) {
@@ -1348,7 +1378,7 @@ uniform float uTime;`
     this.sunLight.target.updateMatrixWorld();
 
     // 5. Update Pooled Pipes + Instanced Bolts + Guide Ring on target pipe #N
-    this.updatePipesAndBolts(input.pipes, input.nextPipe, halfWidth, input.elapsed);
+    this.updatePipesAndBolts(input.pipes, input.nextPipe, halfWidth, input.elapsed, input.birdZ);
 
     // 6. Update Pooled Instanced Canyon Props, Landmarks & Wildlife
     this.updateBiomeProps(input.birdZ, halfWidth, input.elapsed);
@@ -1366,7 +1396,8 @@ uniform float uTime;`
     pipes: readonly PipeData[],
     nextPipe: PipeData | null,
     _halfWidth: number,
-    elapsed: number
+    elapsed: number,
+    birdZ: number
   ): void {
     let boltIndex = 0;
 
@@ -1446,20 +1477,27 @@ uniform float uTime;`
     }
     this.boltInstanced.instanceMatrix.needsUpdate = true;
 
-    // Target pipe #N rim highlight / pale-gold mouth guide ring
+    // Target pipe #N rim highlight / pale-gold mouth guide ring (fades out when pipe is close)
     if (nextPipe) {
-      this.guideGroup.visible = true;
-      const pulse = 1 + Math.sin(elapsed * 5.2) * 0.035;
-      const gapBottom = nextPipe.gapY - nextPipe.gapSize * 0.5;
-      const gapTop = nextPipe.gapY + nextPipe.gapSize * 0.5;
-      this.guideGroup.position.set(0, 0, nextPipe.z);
-      this.guideRingBottom.position.set(0, gapBottom + 0.04, 0);
-      this.guideRingTop.position.set(0, gapTop - 0.04, 0);
-      this.guideRingBottom.scale.setScalar(pulse);
-      this.guideRingTop.scale.setScalar(pulse);
-      this.guideHalo.position.set(0, nextPipe.gapY, 0.35);
-      this.guideHalo.scale.set(1, nextPipe.gapSize / 4.2, 1);
-      this.guideMat.opacity = 0.58 + Math.sin(elapsed * 5.2) * 0.16;
+      const distToBird = Math.max(0, birdZ - nextPipe.z);
+      const distFade = THREE.MathUtils.clamp((distToBird - 3.5) / 4.0, 0, 1);
+      if (distFade > 0.02) {
+        this.guideGroup.visible = true;
+        const pulse = 1 + Math.sin(elapsed * 5.2) * 0.022;
+        const gapBottom = nextPipe.gapY - nextPipe.gapSize * 0.5;
+        const gapTop = nextPipe.gapY + nextPipe.gapSize * 0.5;
+        this.guideGroup.position.set(0, 0, nextPipe.z);
+        this.guideRingBottom.position.set(0, gapBottom + 0.02, 0);
+        this.guideRingTop.position.set(0, gapTop - 0.02, 0);
+        this.guideRingBottom.scale.setScalar(pulse);
+        this.guideRingTop.scale.setScalar(pulse);
+        this.guideHalo.position.set(0, nextPipe.gapY, 0.35);
+        this.guideHalo.scale.set(1, nextPipe.gapSize / 4.2, 1);
+        this.guideMat.opacity = (0.24 + Math.sin(elapsed * 5.2) * 0.08) * distFade;
+        this.guideHaloMat.opacity = 0.05 * distFade;
+      } else {
+        this.guideGroup.visible = false;
+      }
     } else {
       this.guideGroup.visible = false;
     }
@@ -1476,7 +1514,8 @@ uniform float uTime;`
     const b = this.currentBiome;
     const qualityMult = this.currentQuality === 'low' ? 0.55 : this.currentQuality === 'medium' ? 0.8 : 1.0;
 
-    // 1. Camera-facing Alpha-Masked Foliage Billboards (zero edge-on slivers!)
+    // 1. Camera-facing Alpha-Masked Foliage Billboards (replaced when Blender GLB trees load)
+    this.updateBlenderEnvironment(birdZ, halfWidth, elapsed);
     const activeTrees = Math.floor(this.treeSlots.length * qualityMult);
     for (let i = 0; i < this.treeSlots.length; i++) {
       const s = this.treeSlots[i];
@@ -1802,6 +1841,125 @@ uniform float uTime;`
     this.lookTarget.y += (desiredLookY - this.lookTarget.y) * Math.min(1, dt * 9);
     this.lookTarget.z = Math.min(input.birdZ - 12, targetGapZ);
     this.camera.lookAt(this.lookTarget);
+  }
+
+  private loadBlenderEnvironmentModels(): void {
+    const loader = new GLTFLoader();
+
+    loader.load('/assets/models/willow_tree.glb', (gltf) => {
+      this.foliageCardsInst.visible = false;
+      gltf.scene.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          child.castShadow = true;
+          child.receiveShadow = false;
+        }
+      });
+      for (let i = 0; i < 16; i++) {
+        const clone = gltf.scene.clone(true);
+        const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
+        this.blenderEnvGroup.add(clone);
+        this.blenderTrees.push({
+          obj: clone,
+          z: 8 - i * 9.0,
+          side,
+          offsetX: (i % 3) * 1.1,
+          scale: 0.95 + (i % 4) * 0.14,
+          seed: i * 0.73
+        });
+      }
+    });
+
+    loader.load('/assets/models/cliff_wall.glb', (gltf) => {
+      this.canyonCliffLeft.visible = false;
+      this.canyonCliffRight.visible = false;
+      gltf.scene.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          child.castShadow = true;
+          child.receiveShadow = false;
+        }
+      });
+      for (let i = 0; i < 20; i++) {
+        const clone = gltf.scene.clone(true);
+        const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
+        this.blenderEnvGroup.add(clone);
+        this.blenderCliffs.push({
+          obj: clone,
+          z: 10 - i * 7.8,
+          side,
+          scale: 1.05 + (i % 3) * 0.18,
+          rotY: (i * 1.37) % (Math.PI * 2)
+        });
+      }
+    });
+
+    loader.load('/assets/models/river_boulder.glb', (gltf) => {
+      for (let i = 0; i < 12; i++) {
+        const clone = gltf.scene.clone(true);
+        const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
+        this.blenderEnvGroup.add(clone);
+        this.blenderBoulders.push({
+          obj: clone,
+          z: 4 - i * 11.5,
+          side,
+          offsetX: 1.6 + (i % 3) * 0.9,
+          scale: 0.75 + (i % 3) * 0.25,
+          rotY: i * 1.1
+        });
+      }
+    });
+
+    loader.load('/assets/models/wildflower_cluster.glb', (gltf) => {
+      this.flowerStemsInst.visible = false;
+      this.flowerBloomsInst.visible = false;
+      for (let i = 0; i < 20; i++) {
+        const clone = gltf.scene.clone(true);
+        const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
+        this.blenderEnvGroup.add(clone);
+        this.blenderFlowers.push({
+          obj: clone,
+          z: 6 - i * 6.8,
+          side,
+          offsetX: 0.4 + (i % 4) * 0.75,
+          scale: 1.15 + (i % 3) * 0.2,
+          rotY: i * 0.9
+        });
+      }
+    });
+  }
+
+  private updateBlenderEnvironment(birdZ: number, halfWidth: number, elapsed: number): void {
+    for (const t of this.blenderTrees) {
+      t.z = this.recycleZ(t.z, birdZ, 144);
+      const x = t.side * (halfWidth + 1.8 + t.offsetX);
+      const sway = Math.sin(elapsed * 1.4 + t.seed) * 0.04;
+      t.obj.position.set(x, 0.35, t.z);
+      t.obj.rotation.set(sway * 0.3, t.seed, sway);
+      t.obj.scale.setScalar(t.scale);
+    }
+
+    for (const c of this.blenderCliffs) {
+      c.z = this.recycleZ(c.z, birdZ, 156);
+      const x = c.side * (halfWidth + 8.6);
+      c.obj.position.set(x, 4.2, c.z);
+      c.obj.rotation.set(0, c.rotY, 0);
+      c.obj.scale.set(c.scale, c.scale * 1.15, c.scale);
+    }
+
+    for (const b of this.blenderBoulders) {
+      b.z = this.recycleZ(b.z, birdZ, 138);
+      const x = b.side * Math.min(halfWidth - 0.8, 3.2 + b.offsetX);
+      b.obj.position.set(x, WATER_Y + 0.12, b.z);
+      b.obj.rotation.set(0, b.rotY, 0);
+      b.obj.scale.setScalar(b.scale);
+    }
+
+    for (const fl of this.blenderFlowers) {
+      fl.z = this.recycleZ(fl.z, birdZ, 136);
+      const x = fl.side * (halfWidth + 0.5 + fl.offsetX);
+      fl.obj.position.set(x, WATER_Y + 0.45, fl.z);
+      fl.obj.rotation.set(0, fl.rotY, 0);
+      fl.obj.scale.setScalar(fl.scale);
+    }
   }
 
   private handleContextLost = (event: Event): void => {

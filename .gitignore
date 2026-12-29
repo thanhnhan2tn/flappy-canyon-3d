@@ -15,6 +15,9 @@ android/app/build/
 ios/App/Pods/
 ios/App/build/
 
+# Local reference media (too large for git)
+refs/
+
 # OS & editor
 .DS_Store
 *.log

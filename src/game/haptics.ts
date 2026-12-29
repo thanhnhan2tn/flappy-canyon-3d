@@ -19,7 +19,7 @@ export async function initMobileShell(): Promise<void> {
     // StatusBar plugin may be unavailable on web/simulator
   }
   try {
-    await ScreenOrientation.lock({ orientation: 'landscape' });
+    await ScreenOrientation.lock({ orientation: 'portrait' });
   } catch {
     // Orientation lock optional fallback
   }

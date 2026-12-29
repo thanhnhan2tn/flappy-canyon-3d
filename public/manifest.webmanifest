@@ -4,7 +4,7 @@
   "description": "Tap to glide a fluffy yellow bird down a sunlit 3D river canyon through emerald pipes.",
   "start_url": "/",
   "display": "fullscreen",
-  "orientation": "landscape",
+  "orientation": "portrait",
   "background_color": "#1e6b52",
   "theme_color": "#1e6b52",
   "icons": [

@@ -57,7 +57,7 @@ export class BiomeAssetLoader {
   }
 
   private async fetchBiomeBundle(biomeId: string): Promise<BiomeAssetBundle> {
-    const basePath = `/assets/biomes/${biomeId}`;
+    const basePath = `${import.meta.env.BASE_URL}assets/biomes/${biomeId}`;
     const manifestUrl = `${basePath}/manifest.json`;
 
     let manifest: BiomeManifest | null = null;

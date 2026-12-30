@@ -1869,8 +1869,9 @@ uniform float uTime;`
 
   private loadBlenderEnvironmentModels(): void {
     const loader = new GLTFLoader();
+    const base = import.meta.env.BASE_URL;
 
-    loader.load('/assets/models/willow_tree.glb', (gltf) => {
+    loader.load(`${base}assets/models/willow_tree.glb`, (gltf) => {
       this.foliageCardsInst.visible = false;
       gltf.scene.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
@@ -1893,7 +1894,7 @@ uniform float uTime;`
       }
     });
 
-    loader.load('/assets/models/cliff_wall.glb', (gltf) => {
+    loader.load(`${base}assets/models/cliff_wall.glb`, (gltf) => {
       this.canyonCliffLeft.visible = false;
       this.canyonCliffRight.visible = false;
       gltf.scene.traverse((child) => {
@@ -1916,7 +1917,7 @@ uniform float uTime;`
       }
     });
 
-    loader.load('/assets/models/river_boulder.glb', (gltf) => {
+    loader.load(`${base}assets/models/river_boulder.glb`, (gltf) => {
       for (let i = 0; i < 12; i++) {
         const clone = gltf.scene.clone(true);
         const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
@@ -1932,7 +1933,7 @@ uniform float uTime;`
       }
     });
 
-    loader.load('/assets/models/wildflower_cluster.glb', (gltf) => {
+    loader.load(`${base}assets/models/wildflower_cluster.glb`, (gltf) => {
       this.flowerStemsInst.visible = false;
       this.flowerBloomsInst.visible = false;
       for (let i = 0; i < 20; i++) {

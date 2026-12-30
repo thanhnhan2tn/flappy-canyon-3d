@@ -1,6 +1,23 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { QualityPreset } from './game/constants';
 import { FlappyCanyonEngine, type GameHudSnapshot } from './game/engine';
+import {
+  LeaderboardClient,
+  type LeaderboardSnapshot
+} from './game/leaderboardClient';
+import {
+  buildRankedLeaderboard,
+  evaluateKartRace,
+  type KartRaceState,
+  type OvertakeEvent
+} from './game/raceTracker';
+import {
+  loadPlayerName,
+  loadSessionState,
+  savePlayerName,
+  saveSessionState,
+  type SessionState
+} from './game/storage';
 
 const INITIAL_HUD: GameHudSnapshot = {
   phase: 'ready',
@@ -20,8 +37,25 @@ const QUALITY_OPTIONS: readonly QualityPreset[] = ['auto', 'low', 'medium', 'hig
 export function App(): React.ReactElement {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<FlappyCanyonEngine | null>(null);
+  const lbClientRef = useRef<LeaderboardClient | null>(null);
+  const prevRankRef = useRef<number | null>(null);
+  const prevPhaseRef = useRef<GameHudSnapshot['phase']>('ready');
+  const overtakeIdRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
+
   const [hud, setHud] = useState<GameHudSnapshot>(INITIAL_HUD);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [playerName, setPlayerName] = useState<string>(() => loadPlayerName());
+  const [nameDraft, setNameDraft] = useState<string>(() => loadPlayerName());
+  const [session, setSession] = useState<SessionState>(() => loadSessionState());
+  const [lbSnapshot, setLbSnapshot] = useState<LeaderboardSnapshot>(() => ({
+    mode: 'local',
+    onlineCount: 1,
+    entries: [],
+    sessionDay: new Date().toISOString().slice(0, 10)
+  }));
+  const [overtakeToast, setOvertakeToast] = useState<OvertakeEvent | null>(null);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -36,20 +70,141 @@ export function App(): React.ReactElement {
     };
   }, []);
 
+  useEffect(() => {
+    const client = new LeaderboardClient(session.sessionId, playerName, hud.bestScore);
+    lbClientRef.current = client;
+    const unsubscribe = client.subscribe((snap) => {
+      setLbSnapshot(snap);
+    });
+    return () => {
+      unsubscribe();
+      client.dispose();
+      lbClientRef.current = null;
+    };
+    // Initialize once per session; name/score updates go via client methods
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.sessionId]);
+
+  // Track ephemeral session stats & report score to realtime worker
+  useEffect(() => {
+    const prevPhase = prevPhaseRef.current;
+    prevPhaseRef.current = hud.phase;
+
+    if (hud.phase === 'playing' && prevPhase !== 'playing' && prevPhase !== 'paused') {
+      prevRankRef.current = null;
+      setOvertakeToast(null);
+      setLeaderboardOpen(false);
+      setSettingsOpen(false);
+      setSession((prev) => {
+        const next: SessionState = {
+          ...prev,
+          sessionRuns: prev.sessionRuns + 1
+        };
+        saveSessionState(next);
+        return next;
+      });
+    }
+
+    if (hud.score > session.sessionBest || (hud.phase === 'gameover' && hud.score > 0)) {
+      setSession((prev) => {
+        const nextBest = Math.max(prev.sessionBest, hud.score);
+        if (nextBest === prev.sessionBest) return prev;
+        const next: SessionState = { ...prev, sessionBest: nextBest };
+        saveSessionState(next);
+        return next;
+      });
+    }
+
+    lbClientRef.current?.reportScore(hud.score, hud.bestScore, hud.phase);
+  }, [hud.phase, hud.score, hud.bestScore, session.sessionBest]);
+
+  // Kart-style live race evaluation
+  const kartRace: KartRaceState = useMemo(() => {
+    return evaluateKartRace(
+      hud.phase === 'playing' ? prevRankRef.current : null,
+      hud.score,
+      Math.max(hud.bestScore, session.sessionBest),
+      session.sessionId,
+      playerName,
+      lbSnapshot.entries,
+      overtakeIdRef.current + 1
+    );
+  }, [hud.phase, hud.score, hud.bestScore, session.sessionBest, session.sessionId, playerName, lbSnapshot.entries]);
+
+  useEffect(() => {
+    if (hud.phase !== 'playing') {
+      prevRankRef.current = null;
+      return;
+    }
+    if (kartRace.overtakeEvent && prevRankRef.current !== null && kartRace.rank < prevRankRef.current) {
+      overtakeIdRef.current += 1;
+      setOvertakeToast({
+        ...kartRace.overtakeEvent,
+        id: overtakeIdRef.current
+      });
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      toastTimerRef.current = window.setTimeout(() => {
+        setOvertakeToast(null);
+      }, 1250);
+    }
+    prevRankRef.current = kartRace.rank;
+  }, [hud.phase, kartRace.rank, kartRace.overtakeEvent]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const rankedLeaderboard = useMemo(() => {
+    const selfScore = Math.max(hud.score, hud.bestScore, session.sessionBest);
+    return buildRankedLeaderboard(lbSnapshot.entries, {
+      id: session.sessionId,
+      name: playerName,
+      score: selfScore,
+      bestScore: Math.max(hud.bestScore, session.sessionBest),
+      online: true
+    });
+  }, [lbSnapshot.entries, session.sessionId, session.sessionBest, playerName, hud.score, hud.bestScore]);
+
+  const selfRanked = useMemo(() => {
+    return rankedLeaderboard.find((e) => e.id === session.sessionId) ?? null;
+  }, [rankedLeaderboard, session.sessionId]);
+
+  const commitName = (raw: string) => {
+    const saved = savePlayerName(raw);
+    setPlayerName(saved);
+    setNameDraft(saved);
+    lbClientRef.current?.setPlayerName(saved);
+  };
+
   const onCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
-    if (settingsOpen) {
-      setSettingsOpen(false);
-    }
+    if (settingsOpen) setSettingsOpen(false);
+    if (leaderboardOpen) setLeaderboardOpen(false);
+    if (nameDraft !== playerName) commitName(nameDraft);
     engineRef.current?.handleTap();
   };
 
-  const stopProp = (e: React.PointerEvent | React.MouseEvent) => {
+  const stopProp = (e: React.PointerEvent | React.MouseEvent | React.KeyboardEvent) => {
     e.stopPropagation();
   };
 
   const showLiveScore = hud.phase === 'playing' || hud.phase === 'dying';
+  const rankTone =
+    kartRace.rank === 1 ? 'gold' : kartRace.rank === 2 ? 'silver' : kartRace.rank === 3 ? 'bronze' : '';
+
+  const medalFor = (rank: number): string => {
+    if (rank === 1) return '🥇';
+    if (rank === 2) return '🥈';
+    if (rank === 3) return '🥉';
+    return `#${rank}`;
+  };
 
   return (
     <div className="game-shell">
@@ -62,7 +217,42 @@ export function App(): React.ReactElement {
       />
 
       <div className="hud-layer">
-        {/* Live score: ONLY bold white centered score at top edge while playing */}
+        {/* Top-left safe-area: Online count OR Kart live race position */}
+        <div className="top-left-hud">
+          {showLiveScore ? (
+            <div className={`kart-hud ${rankTone}`} data-testid="kart-hud">
+              <div className="kart-rank-row">
+                <span className="kart-rank">#{kartRace.rank}</span>
+                <span className="kart-total">/ {kartRace.totalRacers}</span>
+              </div>
+              {kartRace.isLeader ? (
+                <div className="kart-rival leader">👑 LEAD</div>
+              ) : kartRace.nextRival ? (
+                <div className="kart-rival">
+                  ▲ #{kartRace.nextRival.rank} {kartRace.nextRival.name} (+{kartRace.nextRival.pipesToPass})
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="online-pill"
+              data-testid="online-pill"
+              onPointerDown={stopProp}
+              onClick={() => {
+                setSettingsOpen(false);
+                setLeaderboardOpen(true);
+              }}
+            >
+              <span className={`online-dot ${lbSnapshot.mode === 'live' ? 'live' : 'local'}`} />
+              <span>
+                {lbSnapshot.mode === 'live' ? `${lbSnapshot.onlineCount} ONLINE` : `${rankedLeaderboard.length} RACERS`}
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* Live score: bold white centered score at top edge while playing */}
         {showLiveScore && (
           <div
             key={hud.scorePulseId}
@@ -73,8 +263,38 @@ export function App(): React.ReactElement {
           </div>
         )}
 
+        {/* Brief Kart-style overtake toast */}
+        {showLiveScore && overtakeToast && (
+          <div key={overtakeToast.id} className="overtake-toast" data-testid="overtake-toast">
+            ⚡ #{overtakeToast.newRank} · VƯỢT {overtakeToast.rivalName}!
+          </div>
+        )}
+
         {/* Tiny corner utility icons tucked into safe-area */}
         <div className="corner-controls" onPointerDown={stopProp}>
+          {hud.phase !== 'playing' && hud.phase !== 'dying' && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Leaderboard"
+              title="Leaderboard"
+              data-testid="leaderboard-btn"
+              onClick={() => {
+                setSettingsOpen(false);
+                setLeaderboardOpen((v) => !v);
+              }}
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
+                <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+                <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+                <path d="M4 22h16" />
+                <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+                <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+                <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+              </svg>
+            </button>
+          )}
+
           <button
             type="button"
             className="icon-btn"
@@ -124,7 +344,10 @@ export function App(): React.ReactElement {
               className="icon-btn"
               aria-label="Graphics quality settings"
               title="Graphics quality"
-              onClick={() => setSettingsOpen((v) => !v)}
+              onClick={() => {
+                setLeaderboardOpen(false);
+                setSettingsOpen((v) => !v);
+              }}
             >
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
                 <circle cx="12" cy="12" r="3" />
@@ -161,12 +384,84 @@ export function App(): React.ReactElement {
           <div className="ready-overlay" data-testid="ready-overlay">
             <div className="title-block">
               <h1 className="game-title">FLAPPY CANYON 3D</h1>
-              <div className="best-pill" data-testid="menu-best">
-                BEST {hud.bestScore}
+              <div className="ready-meta-row">
+                <div className="best-pill" data-testid="menu-best">
+                  BEST {hud.bestScore}
+                </div>
+                <label className="name-input-pill" onPointerDown={stopProp} onKeyDown={stopProp}>
+                  <span className="name-icon" aria-hidden="true">✎</span>
+                  <input
+                    type="text"
+                    className="name-input"
+                    data-testid="player-name-input"
+                    value={nameDraft}
+                    maxLength={12}
+                    placeholder="Tên của bạn"
+                    aria-label="Player name"
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    onBlur={() => commitName(nameDraft)}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === 'Enter') {
+                        commitName(nameDraft);
+                        e.currentTarget.blur();
+                      }
+                    }}
+                  />
+                </label>
               </div>
             </div>
             <div className="tap-prompt" data-testid="tap-prompt">
               TAP TO FLY
+            </div>
+          </div>
+        )}
+
+        {/* Leaderboard Modal */}
+        {leaderboardOpen && hud.phase !== 'playing' && hud.phase !== 'dying' && (
+          <div
+            className="modal-backdrop"
+            onPointerDown={(e) => {
+              stopProp(e);
+              setLeaderboardOpen(false);
+            }}
+            data-testid="leaderboard-modal"
+          >
+            <div className="modal-card leaderboard-card" onPointerDown={stopProp}>
+              <div className="lb-header">
+                <h2 className="modal-title" style={{ margin: 0 }}>TOP PHIÊN {lbSnapshot.sessionDay.slice(5)}</h2>
+                <button
+                  type="button"
+                  className="lb-close"
+                  aria-label="Close leaderboard"
+                  onClick={() => setLeaderboardOpen(false)}
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="lb-subtitle">
+                <span className={`online-dot ${lbSnapshot.mode === 'live' ? 'live' : 'local'}`} />
+                {lbSnapshot.mode === 'live'
+                  ? `${lbSnapshot.onlineCount} đang online · Realtime`
+                  : 'Chế độ local (Ghost Rivals)'}
+                {' · '}Phiên tạm: {session.sessionRuns} lượt · Best phiên {session.sessionBest}
+              </div>
+              <div className="lb-list">
+                {rankedLeaderboard.slice(0, 10).map((entry) => {
+                  const isSelf = entry.id === session.sessionId;
+                  return (
+                    <div key={entry.id} className={`lb-row ${isSelf ? 'self' : ''}`}>
+                      <span className="lb-rank">{medalFor(entry.rank)}</span>
+                      <span className="lb-name">
+                        <span className={`mini-dot ${entry.online ? 'on' : 'off'}`} />
+                        {entry.name}
+                        {isSelf && <span className="you-tag">YOU</span>}
+                      </span>
+                      <span className="lb-score">{entry.score}</span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}
@@ -214,6 +509,25 @@ export function App(): React.ReactElement {
                   </div>
                 </div>
               </div>
+
+              <div className="mini-rank-list" data-testid="gameover-leaderboard">
+                <div className="mini-rank-header">
+                  <span>{playerName}</span>
+                  <span>HẠNG #{selfRanked?.rank ?? rankedLeaderboard.length}</span>
+                </div>
+                {rankedLeaderboard.slice(0, 3).map((entry) => (
+                  <div
+                    key={entry.id}
+                    className={`mini-rank-row ${entry.id === session.sessionId ? 'self' : ''}`}
+                  >
+                    <span>
+                      {medalFor(entry.rank)} {entry.name}
+                    </span>
+                    <span className="mini-rank-score">{entry.score}</span>
+                  </div>
+                ))}
+              </div>
+
               <button
                 type="button"
                 className="primary-btn"

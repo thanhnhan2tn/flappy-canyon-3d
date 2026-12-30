@@ -4036,10 +4036,9 @@ attribute vec4 ic;
     #ifndef DEPTH
     float sh=sunSh(P,gl_FragCoord.xy),sv=skyVis(P+vec3(0.,.2,0.));
     vec3 base=vec3(${r.toFixed(3)},${g.toFixed(3)},${b.toFixed(3)});
-    float ndl=max(dot(n,sun),0.);
+    float ndl=max(dot(n,sunD),0.);
     float fr=pow(1.-max(dot(n,V),0.),2.6);
     col=base*(skyC*sv*.65+sunC*(.28+.95*ndl*sh))+vec3(1.,.92,.55)*fr*${rim.toFixed(3)}+sunC*sh*ggx(n,V,${rough.toFixed(2)})*.12;
-    col=fog(col,P);
     #endif`});
 
   let yellowMat=mkMat(1.0,0.84,0.16,0.68,0.24);

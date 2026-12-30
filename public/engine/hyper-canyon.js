@@ -4032,25 +4032,32 @@ attribute vec4 ic;
   pivot.rotation.y=Math.PI;
   pivot.scale.setScalar(0.82);
 
-  let mkMat=(r,g,b,rough=0.68,rim=0.18)=>fB({fm:`
+  let mkMat=(r,g,b,rough=0.62,rim=0.22,grain=0.14)=>fB({fm:`
     #ifndef DEPTH
     float sh=sunSh(P,gl_FragCoord.xy),sv=skyVis(P+vec3(0.,.2,0.));
-    vec3 base=vec3(${r.toFixed(3)},${g.toFixed(3)},${b.toFixed(3)});
+    // Subtle procedural feather barb micro-shading + warm underside occlusion
+    float barb=sin(P.x*26.+P.y*19.+sin(P.z*31.)*1.4)*0.5+sin(P.y*34.-P.x*17.)*0.5;
+    float fluff=1.+barb*${grain.toFixed(3)};
+    float hemi=0.72+0.28*clamp(n.y*0.5+0.5,0.,1.);
+    vec3 base=vec3(${r.toFixed(3)},${g.toFixed(3)},${b.toFixed(3)})*fluff*hemi;
     float ndl=max(dot(n,sunD),0.);
-    float fr=pow(1.-max(dot(n,V),0.),2.6);
-    col=base*(skyC*sv*.65+sunC*(.28+.95*ndl*sh))+vec3(1.,.92,.55)*fr*${rim.toFixed(3)}+sunC*sh*ggx(n,V,${rough.toFixed(2)})*.12;
+    float wrap=max((dot(n,sunD)+0.35)/1.35,0.);
+    float fr=pow(1.-max(dot(n,V),0.),2.8);
+    vec3 sss=vec3(0.95,0.48,0.04)*wrap*(0.16+0.22*sh);
+    col=base*(skyC*sv*.48+gndC*.16+sunC*(.18+1.15*ndl*sh))+sss+vec3(1.,.78,.28)*fr*${rim.toFixed(3)}*(0.4+0.6*sv)+sunC*sh*ggx(n,V,${rough.toFixed(2)})*.16;
     #endif`});
 
-  let yellowMat=mkMat(1.0,0.84,0.16,0.68,0.24);
-  let featherMat=mkMat(1.0,0.88,0.24,0.62,0.28);
-  let bellyMat=mkMat(1.0,0.96,0.74,0.78,0.14);
-  let beakMat=mkMat(1.0,0.44,0.06,0.32,0.10);
-  let eyeMat=mkMat(0.03,0.035,0.05,0.10,0.06);
-  let sparkleMat=fB({fm:`#ifndef DEPTH\ncol=vec3(1.4,1.4,1.4);\n#endif`});
-  let blushMat=mkMat(1.0,0.52,0.46,0.75,0.05);
+  // True Linear-HDR colors (pow(sRGB, 2.2)) for rich, realistic golden-amber plumage
+  let yellowMat=mkMat(0.68,0.35,0.009,0.58,0.20,0.035);
+  let featherMat=mkMat(0.78,0.42,0.014,0.52,0.24,0.045);
+  let bellyMat=mkMat(0.82,0.56,0.10,0.68,0.12,0.025);
+  let beakMat=mkMat(0.78,0.16,0.008,0.24,0.10,0.0);
+  let eyeMat=mkMat(0.008,0.010,0.016,0.06,0.14,0.0);
+  let sparkleMat=fB({fm:`#ifndef DEPTH\ncol=vec3(1.8,1.8,1.8);\n#endif`});
+  let blushMat=mkMat(0.68,0.15,0.11,0.74,0.06,0.05);
 
   // Dummy first child so engine's U=I.root.children[0].geometry; U.instanceCount=... works cleanly
-  let bodyGeo=new S.IcosahedronGeometry(0.53,2);
+  let bodyGeo=new S.IcosahedronGeometry(0.53,4);
   let bodyMesh=new S.Mesh(bodyGeo,yellowMat);
   bodyMesh.scale.set(0.98,0.94,1.12);
   bodyMesh.position.set(0,-0.04,0.08);
@@ -4066,13 +4073,13 @@ attribute vec4 ic;
   w.add(pivot);
   pivot.add(bodyMesh);
 
-  let headGeo=new S.IcosahedronGeometry(0.36,2);
+  let headGeo=new S.IcosahedronGeometry(0.36,4);
   let headMesh=new S.Mesh(headGeo,yellowMat);
   headMesh.position.set(0,0.34,-0.26);
   headMesh.scale.set(0.98,0.95,1.0);
   pivot.add(headMesh);
 
-  let bellyGeo=new S.IcosahedronGeometry(0.41,1);
+  let bellyGeo=new S.IcosahedronGeometry(0.41,3);
   let bellyMesh=new S.Mesh(bellyGeo,bellyMat);
   bellyMesh.position.set(0,-0.18,-0.06);
   bellyMesh.scale.set(0.92,0.8,0.96);

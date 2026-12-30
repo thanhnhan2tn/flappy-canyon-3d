@@ -1,6 +1,7 @@
 import { ProceduralAudio } from './audio';
 import {
   BIOMES,
+  BIOME_SHORT_LABELS,
   getBiomeIndexForScore,
   getRadianceBoostForScore
 } from './biomeSystem';
@@ -41,12 +42,14 @@ import {
 import {
   beginDying,
   createStateMachine,
+  enterTitle,
   finishDying,
   incrementScore,
   pauseGame,
   resetForReplay,
   resumeGame,
   startPlaying,
+  transitionPhase,
   type GamePhase,
   type GameStateMachine
 } from './stateMachine';
@@ -59,11 +62,17 @@ export interface GameHudSnapshot {
   bestScore: number;
   isNewBest: boolean;
   muted: boolean;
+  musicMuted: boolean;
+  startBiomeIndex: number;
   quality: QualityPreset;
   resolvedQuality: ResolvedQuality;
   biomeIndex: number;
   biomeName: string;
+  biomeShortLabel: string;
   scorePulseId: number;
+  loadProgress: number;
+  loadLabel: string;
+  bootError: string | null;
 }
 
 export interface GameDebugState {
@@ -143,6 +152,9 @@ export class FlappyCanyonEngine {
   private resolvedQuality: ResolvedQuality;
   private isNewBestRun = false;
   private scorePulseId = 0;
+  private loadProgress = 18;
+  private loadLabel = 'Digging the river';
+  private bootError: string | null = null;
 
   // Dying / Splat cinematic state
   private splatPipeZ = 0;
@@ -171,14 +183,24 @@ export class FlappyCanyonEngine {
     this.resolvedQuality =
       this.prefs.quality === 'auto' ? detectInitialQuality() : this.prefs.quality;
 
-    this.sm = createStateMachine(this.prefs.bestScore);
+    this.sm = createStateMachine(this.prefs.bestScore, 'loading');
     this.bird = createBirdPhysicsState();
     this.pipeGen = new PipeGenerator(getQuerySeed());
-    this.audio = new ProceduralAudio(this.prefs.muted);
-    this.renderer = new WorldRenderer(container, this.resolvedQuality);
+    this.audio = new ProceduralAudio(this.prefs.muted, this.prefs.musicMuted);
 
+    try {
+      this.renderer = new WorldRenderer(container, this.resolvedQuality);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'WebGL initialization failed';
+      this.bootError = `This browser could not start the game: ${msg}`;
+      this.emitHud();
+      throw err;
+    }
+
+    this.lastBiomeIndex = this.prefs.startBiomeIndex;
     this.refillPipePool(0);
-    this.renderer.resetEffects(0, 0);
+    this.renderer.resetEffects(this.prefs.startBiomeIndex, 0);
+    this.audio.setBiome(this.prefs.startBiomeIndex);
 
     void initMobileShell();
     this.bindEvents();
@@ -187,6 +209,28 @@ export class FlappyCanyonEngine {
 
     this.lastFrameTime = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
+    void this.runBootSequence();
+  }
+
+  private async runBootSequence(): Promise<void> {
+    const stages: Array<[number, string]> = [
+      [26, 'Digging the river'],
+      [44, 'Growing the forest'],
+      [66, 'Letting the sun in'],
+      [82, 'Polishing the pipes'],
+      [92, 'Waking the bird'],
+      [100, 'Calling the animals']
+    ];
+    for (const [pct, label] of stages) {
+      if (this.disposed) return;
+      this.loadProgress = pct;
+      this.loadLabel = label;
+      this.emitHud();
+      await new Promise((resolve) => setTimeout(resolve, 45));
+    }
+    if (this.disposed) return;
+    transitionPhase(this.sm, 'title');
+    this.emitHud();
   }
 
   private bindEvents(): void {
@@ -229,8 +273,22 @@ export class FlappyCanyonEngine {
   }
 
   public handleTap(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.sm.phase === 'loading') return;
     this.audio.unlock();
+
+    if (this.sm.phase === 'title') {
+      transitionPhase(this.sm, 'ready');
+      this.audio.setAmbientPaused(false);
+      this.emitHud();
+      return;
+    }
+
+    if (this.sm.phase === 'gameover') {
+      if (performance.now() - this.sm.gameoverEnteredAt > 550) {
+        this.replay();
+      }
+      return;
+    }
 
     if (this.sm.phase === 'ready') {
       // Align first pipes right ahead of current idle hover Z so transition is seamless
@@ -270,6 +328,41 @@ export class FlappyCanyonEngine {
     this.emitHud();
   }
 
+  public toggleMusic(): void {
+    this.audio.unlock();
+    this.prefs.musicMuted = !this.prefs.musicMuted;
+    this.audio.setMusicMuted(this.prefs.musicMuted);
+    savePrefs(this.prefs);
+    this.emitHud();
+  }
+
+  public setStartBiome(index: number): void {
+    const clamped = ((Math.floor(index) % BIOMES.length) + BIOMES.length) % BIOMES.length;
+    this.prefs.startBiomeIndex = clamped;
+    this.lastBiomeIndex = clamped;
+    savePrefs(this.prefs);
+    this.renderer.snapBiome(clamped, 0);
+    this.audio.setBiome(clamped);
+    this.emitHud();
+  }
+
+  public returnToTitle(): void {
+    this.audio.unlock();
+    enterTitle(this.sm);
+    resetBirdPhysics(this.bird);
+    this.isNewBestRun = false;
+    this.cameraShake = 0;
+    this.hitWasWater = false;
+    this.fallVy = 0;
+    this.skimTimer = 0;
+    this.lastBiomeIndex = this.prefs.startBiomeIndex;
+    this.refillPipePool(0);
+    this.renderer.resetEffects(this.prefs.startBiomeIndex, 0);
+    this.audio.setBiome(this.prefs.startBiomeIndex);
+    this.audio.setAmbientPaused(false);
+    this.emitHud();
+  }
+
   public setQualityPreset(preset: QualityPreset): void {
     this.prefs.quality = preset;
     this.resolvedQuality = preset === 'auto' ? detectInitialQuality() : preset;
@@ -287,10 +380,10 @@ export class FlappyCanyonEngine {
     this.hitWasWater = false;
     this.fallVy = 0;
     this.skimTimer = 0;
-    this.lastBiomeIndex = 0;
+    this.lastBiomeIndex = this.prefs.startBiomeIndex;
     this.refillPipePool(0);
-    this.renderer.resetEffects(0, 0);
-    this.audio.setBiome(0);
+    this.renderer.resetEffects(this.prefs.startBiomeIndex, 0);
+    this.audio.setBiome(this.prefs.startBiomeIndex);
     this.audio.setAmbientPaused(false);
     this.emitHud();
   }
@@ -409,7 +502,7 @@ export class FlappyCanyonEngine {
 
     if (this.sm.dyingStage === 'splash') {
       if (this.sm.dyingTimer >= SPLASH_SETTLE_DURATION) {
-        finishDying(this.sm);
+        finishDying(this.sm, performance.now());
         if (this.sm.score > this.prefs.bestScore) {
           this.prefs.bestScore = this.sm.score;
           savePrefs(this.prefs);
@@ -453,7 +546,7 @@ export class FlappyCanyonEngine {
       this.elapsed += dt;
     }
 
-    if (this.sm.phase === 'ready') {
+    if (this.sm.phase === 'ready' || this.sm.phase === 'title' || this.sm.phase === 'loading') {
       stepIdleHover(this.bird, dt);
       // Keep pipes gently streaming far ahead in background preview
       if (this.pipes.length === 0 || this.pipes[0].z > this.bird.z + 18) {
@@ -501,7 +594,7 @@ export class FlappyCanyonEngine {
     }
 
     const nextPipe = this.getNextPipe();
-    const biomeIdx = getBiomeIndexForScore(this.sm.score);
+    const biomeIdx = getBiomeIndexForScore(this.sm.score, this.prefs.startBiomeIndex);
     const radianceBoost = getRadianceBoostForScore(this.sm.score);
 
     if (biomeIdx !== this.lastBiomeIndex) {
@@ -517,6 +610,10 @@ export class FlappyCanyonEngine {
         this.renderer.triggerSkimSpray(this.bird.z);
         this.skimTimer = 0.12;
       }
+    }
+
+    if (this.sm.phase !== 'paused') {
+      this.audio.tick(this.elapsed, this.sm.phase === 'playing');
     }
 
     this.renderer.render({
@@ -565,18 +662,24 @@ export class FlappyCanyonEngine {
   }
 
   private emitHud(): void {
-    const biomeIndex = getBiomeIndexForScore(this.sm.score);
+    const biomeIndex = getBiomeIndexForScore(this.sm.score, this.prefs.startBiomeIndex);
     this.onHudChange({
       phase: this.sm.phase,
       score: this.sm.score,
       bestScore: this.sm.bestScore,
       isNewBest: this.isNewBestRun,
       muted: this.prefs.muted,
+      musicMuted: this.prefs.musicMuted,
+      startBiomeIndex: this.prefs.startBiomeIndex,
       quality: this.prefs.quality,
       resolvedQuality: this.resolvedQuality,
       biomeIndex,
       biomeName: BIOMES[biomeIndex]?.name ?? 'Sunlit Forest Stream',
-      scorePulseId: this.scorePulseId
+      biomeShortLabel: BIOME_SHORT_LABELS[biomeIndex] ?? 'Forest',
+      scorePulseId: this.scorePulseId,
+      loadProgress: this.loadProgress,
+      loadLabel: this.loadLabel,
+      bootError: this.bootError
     });
   }
 
@@ -589,13 +692,14 @@ export class FlappyCanyonEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
-    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+    if (this.sm.phase === 'title' && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
       e.preventDefault();
-      if (this.sm.phase === 'gameover') {
-        this.replay();
-      } else {
-        this.handleTap();
-      }
+      this.setStartBiome(this.prefs.startBiomeIndex + (e.code === 'ArrowRight' ? 1 : -1));
+      return;
+    }
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'Enter' || e.code === 'KeyW') {
+      e.preventDefault();
+      this.handleTap();
     } else if (e.code === 'Escape' || e.code === 'KeyP') {
       if (this.sm.phase === 'playing' || this.sm.phase === 'paused') {
         e.preventDefault();

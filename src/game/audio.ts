@@ -4,16 +4,26 @@ export class ProceduralAudio {
   private ambientGain: GainNode | null = null;
   private ambientFilter: BiquadFilterNode | null = null;
   private ambientSource: AudioBufferSourceNode | null = null;
+  private musicGain: GainNode | null = null;
   private currentBiomeIndex = 0;
   private muted: boolean;
+  private musicMuted: boolean;
   private unlocked = false;
+  private nextMusicNoteAt = 0;
+  private nextChirpAt = 0;
+  private musicStep = 0;
 
-  constructor(initialMuted = false) {
+  constructor(initialMuted = false, initialMusicMuted = initialMuted) {
     this.muted = initialMuted;
+    this.musicMuted = initialMusicMuted;
   }
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public isMusicMuted(): boolean {
+    return this.musicMuted;
   }
 
   public setMuted(muted: boolean): void {
@@ -21,7 +31,16 @@ export class ProceduralAudio {
     if (this.ambientGain && this.ctx) {
       const now = this.ctx.currentTime;
       this.ambientGain.gain.cancelScheduledValues(now);
-      this.ambientGain.gain.setTargetAtTime(muted ? 0 : 0.055, now, 0.08);
+      this.ambientGain.gain.setTargetAtTime(muted ? 0 : 0.055, now, 0.05);
+    }
+  }
+
+  public setMusicMuted(musicMuted: boolean): void {
+    this.musicMuted = musicMuted;
+    if (this.musicGain && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.musicGain.gain.cancelScheduledValues(now);
+      this.musicGain.gain.setTargetAtTime(musicMuted ? 0 : 0.09, now, 0.05);
     }
   }
 
@@ -35,6 +54,9 @@ export class ProceduralAudio {
       try {
         this.ctx = new AudioCtor();
         this.noiseBuffer = this.createNoiseBuffer(this.ctx, 2.0);
+        this.musicGain = this.ctx.createGain();
+        this.musicGain.gain.value = this.musicMuted ? 0 : 0.09;
+        this.musicGain.connect(this.ctx.destination);
         this.startAmbientStream();
       } catch {
         return;
@@ -51,7 +73,60 @@ export class ProceduralAudio {
     const now = this.ctx.currentTime;
     const target = paused || this.muted ? 0 : 0.055;
     this.ambientGain.gain.cancelScheduledValues(now);
-    this.ambientGain.gain.setTargetAtTime(target, now, 0.08);
+    this.ambientGain.gain.setTargetAtTime(target, now, 0.05);
+  }
+
+  public tick(elapsedSec: number, isPlaying: boolean): void {
+    if (!this.ctx || !this.unlocked || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // Gentle generative pentatonic marimba/pad accompaniment
+    if (!this.musicMuted && this.musicGain && elapsedSec >= this.nextMusicNoteAt) {
+      const interval = isPlaying ? 0.42 : 0.68;
+      this.nextMusicNoteAt = elapsedSec + interval;
+      const scale = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25];
+      const pattern = [0, 2, 4, 5, 4, 2, 3, 1];
+      const noteFreq = scale[pattern[this.musicStep % pattern.length]];
+      this.musicStep += 1;
+
+      try {
+        const osc = this.ctx.createOscillator();
+        const env = this.ctx.createGain();
+        osc.type = this.musicStep % 4 === 0 ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(noteFreq, now);
+        env.gain.setValueAtTime(0.001, now);
+        env.gain.linearRampToValueAtTime(isPlaying ? 0.16 : 0.11, now + 0.02);
+        env.gain.exponentialRampToValueAtTime(0.001, now + interval * 0.9);
+        osc.connect(env);
+        env.connect(this.musicGain);
+        osc.start(now);
+        osc.stop(now + interval);
+      } catch {
+        // ignore
+      }
+    }
+
+    // Periodic ambient bird chirp in forest/jungle/lake biomes
+    if (!this.muted && elapsedSec >= this.nextChirpAt) {
+      this.nextChirpAt = elapsedSec + 2.4 + Math.random() * 2.8;
+      try {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        const base = 1600 + Math.random() * 900;
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(base, now);
+        osc.frequency.exponentialRampToValueAtTime(base * 1.32, now + 0.07);
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.032, now + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.12);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   private createNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {

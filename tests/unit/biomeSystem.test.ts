@@ -7,32 +7,18 @@ import {
 } from '../../src/game/biomeSystem';
 
 describe('biomeSystem boundaries and blending', () => {
-  it('maps exact score boundaries 0, 7, 14, 21, 28, 36 to the 6 biomes', () => {
-    expect(getBiomeIndexForScore(0)).toBe(0);
-    expect(getBiomeIndexForScore(6)).toBe(0);
-
-    expect(getBiomeIndexForScore(7)).toBe(1);
-    expect(getBiomeIndexForScore(13)).toBe(1);
-
-    expect(getBiomeIndexForScore(14)).toBe(2);
-    expect(getBiomeIndexForScore(20)).toBe(2);
-
-    expect(getBiomeIndexForScore(21)).toBe(3);
-    expect(getBiomeIndexForScore(27)).toBe(3);
-
-    expect(getBiomeIndexForScore(28)).toBe(4);
-    expect(getBiomeIndexForScore(35)).toBe(4);
-
-    expect(getBiomeIndexForScore(36)).toBe(5);
-    expect(getBiomeIndexForScore(47)).toBe(5);
+  it('locks all score boundaries to Canyon (index 1)', () => {
+    for (const s of [0, 6, 7, 13, 14, 20, 21, 27, 28, 35, 36, 47]) {
+      expect(getBiomeIndexForScore(s)).toBe(1);
+    }
   });
 
-  it('cycles back smoothly after score 48 with increased radiance boost', () => {
+  it('keeps Canyon after score 48 with increased radiance boost', () => {
     expect(getRadianceBoostForScore(47)).toBe(0);
-    expect(getBiomeIndexForScore(48)).toBe(0);
+    expect(getBiomeIndexForScore(48)).toBe(1);
     expect(getRadianceBoostForScore(48)).toBeGreaterThan(0);
     expect(getBiomeIndexForScore(56)).toBe(1);
-    expect(getBiomeIndexForScore(64)).toBe(2);
+    expect(getBiomeIndexForScore(64)).toBe(1);
   });
 
   it('interpolates biome lighting, fog, and feature weights smoothly', () => {

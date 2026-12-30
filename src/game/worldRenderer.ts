@@ -21,7 +21,11 @@ import {
   createProceduralTextures,
   type ProceduralTexturePack
 } from './proceduralTextures';
+import { AmbientParticleSystem } from './ambientParticles';
+import { GameAssetLoader } from './gameAssetLoader';
+import { sampleRiver } from './riverSpline';
 import type { DyingStage, GamePhase } from './stateMachine';
+import { WildlifeEcosystem } from './wildlifeSystem';
 
 interface PipeVisualSlot {
   group: THREE.Group;
@@ -235,6 +239,11 @@ export class WorldRenderer {
   private currentQuality: ResolvedQuality = 'high';
   private contextLost = false;
   private disposed = false;
+  private gameAssetsLoaded = false;
+  private riverbedMesh?: THREE.Mesh;
+  private readonly canyonProps: Array<{ obj: THREE.Object3D; z: number; side: -1 | 1; offsetX: number; baseY: number }> = [];
+  private ambientParticles?: AmbientParticleSystem;
+  private wildlifeEcosystem?: WildlifeEcosystem;
 
   constructor(container: HTMLElement, quality: ResolvedQuality = 'high') {
     this.currentQuality = quality;
@@ -1265,8 +1274,8 @@ uniform float uTime;`
     this.waterUniforms.uHalfWidth.value = b.canyonWidth * 0.5;
     this.foamMat.opacity = 0.0;
 
-    // Bind Asset-Driven Biome Textures (keep harmonious sky gradient & clean grass color matching Blender GLBs)
-    if (this.activeAssetBiomeId !== b.id) {
+    // Bind Asset-Driven Biome Textures only when game.js PBR pack is not active
+    if (!this.gameAssetsLoaded && this.activeAssetBiomeId !== b.id) {
       const bundle = this.assetLoader.getBundle(b.id);
       if (bundle) {
         this.activeAssetBiomeId = b.id;
@@ -1300,8 +1309,10 @@ uniform float uTime;`
     setColorFromRgb(this.hemiLight.groundColor, b.hemiGround);
     this.hemiLight.intensity = b.hemiIntensity;
 
-    setColorFromRgb(this.bankMat.color, b.bankGrass);
-    setColorFromRgb(this.cliffMat.color, b.cliffRock);
+    if (!this.gameAssetsLoaded) {
+      setColorFromRgb(this.bankMat.color, b.bankGrass);
+      setColorFromRgb(this.cliffMat.color, b.cliffRock);
+    }
 
     this.singleRainbowMat.opacity = b.singleRainbow * 0.82;
     this.singleRainbowMesh.visible = b.singleRainbow > 0.03;
@@ -1321,6 +1332,159 @@ uniform float uTime;`
 
   public render(input: WorldRenderInput): void {
     if (this.disposed || this.contextLost) return;
+
+    if (!this.ambientParticles) {
+      this.ambientParticles = new AmbientParticleSystem(this.scene);
+    }
+    if (!this.wildlifeEcosystem) {
+      this.wildlifeEcosystem = new WildlifeEcosystem(this.scene);
+      const loader = new GameAssetLoader();
+      this.blenderEnvGroup.visible = false;
+
+      void loader.preload().then((pack) => {
+        if (this.disposed) return;
+        this.gameAssetsLoaded = true;
+        this.wildlifeEcosystem?.applyAssetPack(pack);
+
+        const w = pack.world;
+        // 1. Mossy canyon riverbanks (moss + mossn)
+        if (w.moss) {
+          this.bankMat.map = w.moss;
+          this.bankMat.normalMap = w.mossn;
+          this.bankMat.color.setHex(0xffffff);
+          this.bankMat.roughness = 0.88;
+          this.bankMat.needsUpdate = true;
+        }
+        // 2. Stratified canyon rock walls (rock + rockn)
+        if (w.rock) {
+          this.cliffMat.map = w.rock;
+          this.cliffMat.normalMap = w.rockn;
+          this.cliffMat.color.setHex(0xffffff);
+          this.cliffMat.roughness = 0.9;
+          this.cliffMat.needsUpdate = true;
+          this.canyonCliffLeft.visible = true;
+          this.canyonCliffRight.visible = true;
+        }
+        // 3. Alpha-masked lush willow/canopy foliage (leaf + leafn)
+        if (w.leaf) {
+          this.foliageCardMat.map = w.leaf;
+          this.foliageCardMat.normalMap = w.leafn;
+          this.foliageCardMat.color.setHex(0xffffff);
+          this.foliageCardMat.alphaTest = 0.35;
+          this.foliageCardMat.side = THREE.DoubleSide;
+          this.foliageCardMat.needsUpdate = true;
+          this.foliageCardsInst.visible = true;
+        }
+        // 4. Sunlit pebble riverbed visible beneath semi-transparent turquoise water (peb + pebn)
+        if (w.peb && !this.riverbedMesh) {
+          const bedGeo = new THREE.PlaneGeometry(36, 220, 1, 1);
+          bedGeo.rotateX(-Math.PI / 2);
+          const bedMat = new THREE.MeshStandardMaterial({
+            color: 0xd8f0e8,
+            map: w.peb,
+            normalMap: w.pebn,
+            roughness: 0.92
+          });
+          this.riverbedMesh = new THREE.Mesh(bedGeo, bedMat);
+          this.riverbedMesh.position.set(0, -0.58, -55);
+          this.scene.add(this.riverbedMesh);
+
+          this.waterMat.transparent = true;
+          this.waterMat.opacity = 0.72;
+          this.waterMat.roughness = 0.08;
+          this.waterMat.needsUpdate = true;
+        }
+
+        // 5. Scrolling lush canyon trees (bark + leaf), shoreline ferns (jlf), and mossy boulders (rock)
+        const trunkMat = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: w.bark,
+          normalMap: w.barkn,
+          roughness: 0.92
+        });
+        const willowMat = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: w.leaf,
+          normalMap: w.leafn,
+          alphaTest: 0.32,
+          side: THREE.DoubleSide,
+          roughness: 0.78
+        });
+        const fernMat = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: w.jlf ?? w.leaf,
+          normalMap: w.jlfn ?? w.leafn,
+          alphaTest: 0.3,
+          side: THREE.DoubleSide,
+          roughness: 0.75
+        });
+        const boulderMat = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: w.rock,
+          normalMap: w.rockn,
+          roughness: 0.88
+        });
+
+        const trunkGeo = new THREE.CylinderGeometry(0.24, 0.44, 6.2, 7);
+        const leafCardGeo = new THREE.PlaneGeometry(4.6, 5.2);
+        const fernGeo = new THREE.PlaneGeometry(2.6, 2.2);
+        const rockGeo = new THREE.DodecahedronGeometry(1.35, 1);
+
+        for (let i = 0; i < 28; i++) {
+          const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
+          const z = -6 - i * 6.5;
+
+          // Willow / Canyon Tree
+          const tree = new THREE.Group();
+          const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+          trunk.position.y = 3.1;
+          trunk.rotation.z = -side * 0.14;
+          tree.add(trunk);
+          for (let c = 0; c < 4; c++) {
+            const card = new THREE.Mesh(leafCardGeo, willowMat);
+            card.position.set(-side * 0.45, 5.6 + (c % 2) * 0.6, 0);
+            card.rotation.y = (c * Math.PI) / 4;
+            tree.add(card);
+          }
+          const offsetX = side * (9.2 + (i % 3) * 1.8);
+          tree.position.set(offsetX, 0.2, z);
+          tree.scale.setScalar(0.95 + (i % 3) * 0.22);
+          this.scene.add(tree);
+          this.canyonProps.push({ obj: tree, z, side, offsetX, baseY: 0.2 });
+
+          // Shoreline fern + boulder
+          const fernGroup = new THREE.Group();
+          for (let f = 0; f < 3; f++) {
+            const fg = new THREE.Mesh(fernGeo, fernMat);
+            fg.position.y = 0.85;
+            fg.rotation.y = (f * Math.PI) / 3;
+            fernGroup.add(fg);
+          }
+          const rock = new THREE.Mesh(rockGeo, boulderMat);
+          rock.scale.set(1.1, 0.65, 1.0);
+          rock.position.set(-side * 1.1, 0.2, 0.6);
+          fernGroup.add(rock);
+          const fernX = side * (7.2 + (i % 2) * 1.0);
+          fernGroup.position.set(fernX, 0.1, z - 2.4);
+          this.scene.add(fernGroup);
+          this.canyonProps.push({ obj: fernGroup, z: z - 2.4, side, offsetX: fernX, baseY: 0.1 });
+        }
+      });
+    }
+
+    // Recycle scrolling canyon trees, ferns, boulders, and riverbed along birdZ
+    if (this.riverbedMesh) {
+      this.riverbedMesh.position.z = input.birdZ - 55;
+    }
+    for (const prop of this.canyonProps) {
+      if (prop.z > input.birdZ + 18) {
+        prop.z -= 182;
+      }
+      prop.obj.position.set(prop.offsetX, prop.baseY, prop.z);
+    }
+
+    this.ambientParticles.update(input.birdZ, input.elapsed);
+    this.wildlifeEcosystem.update(input.birdZ, input.elapsed);
 
     // 1. Smoothly lerp biome visuals toward targetBiomeIndex
     const targetIdx = Math.max(0, Math.min(BIOMES.length - 1, input.targetBiomeIndex));
@@ -1847,13 +2011,38 @@ uniform float uTime;`
       return;
     }
 
-    // Standard 3rd-person chase camera: positioned low, level with the bird's body, looking straight at next pipe gap!
+    if (input.phase === 'title' || input.phase === 'loading') {
+      // Gentle 3D hero orbit camera showcasing the hovering bird & selected biome
+      const orbitAngle = input.elapsed * 0.28;
+      const desiredOrbitX = Math.sin(orbitAngle) * 3.4;
+      const desiredOrbitY = input.birdY + 0.65 + Math.sin(input.elapsed * 0.45) * 0.25;
+      const desiredOrbitZ = input.birdZ + 5.6 + Math.cos(orbitAngle) * 1.1;
+      this.camPos.x += (desiredOrbitX - this.camPos.x) * Math.min(1, dt * 4.5);
+      this.camPos.y += (desiredOrbitY - this.camPos.y) * Math.min(1, dt * 4.5);
+      this.camPos.z = desiredOrbitZ;
+      this.camera.position.copy(this.camPos);
+
+      this.lookTarget.set(0, input.birdY + 0.12, input.birdZ - 2.4);
+      this.camera.lookAt(this.lookTarget);
+      return;
+    }
+
+    // Standard 3rd-person chase camera: follows river spline & smartly frames upcoming pipe gap
+    const riverAtBird = sampleRiver(input.birdZ);
     const targetGapY = input.nextPipe ? input.nextPipe.gapY : 5.4;
     const targetGapZ = input.nextPipe ? input.nextPipe.z : input.birdZ - CAMERA_LOOK_AHEAD_Z;
+    const riverAtGap = sampleRiver(targetGapZ);
 
-    const desiredCamY = THREE.MathUtils.clamp(input.birdY + 0.42, 2.0, 11.2);
+    const smartGapBlend = input.nextPipe ? 0.35 : 0.0;
+    const desiredCamY = THREE.MathUtils.clamp(
+      input.birdY * (1 - smartGapBlend) + targetGapY * smartGapBlend + 0.48,
+      2.0,
+      11.2
+    );
     const desiredCamZ = input.birdZ + CAMERA_BACK_OFFSET;
-    const desiredCamX = Math.sin(input.elapsed * 0.85) * (input.phase === 'ready' ? 0.35 : 0.08);
+    const desiredCamX =
+      riverAtBird.x * 0.45 +
+      Math.sin(input.elapsed * 0.85) * (input.phase === 'ready' ? 0.35 : 0.08);
 
     this.camPos.x += (desiredCamX - this.camPos.x) * Math.min(1, dt * 8);
     this.camPos.y += (desiredCamY - this.camPos.y) * Math.min(1, dt * 10);
@@ -1861,13 +2050,16 @@ uniform float uTime;`
     this.camera.position.copy(this.camPos);
 
     const desiredLookY = targetGapY * 0.65 + input.birdY * 0.35;
-    this.lookTarget.x += (0 - this.lookTarget.x) * Math.min(1, dt * 10);
+    this.lookTarget.x += (riverAtGap.x * 0.35 - this.lookTarget.x) * Math.min(1, dt * 10);
     this.lookTarget.y += (desiredLookY - this.lookTarget.y) * Math.min(1, dt * 9);
     this.lookTarget.z = Math.min(input.birdZ - 12, targetGapZ);
     this.camera.lookAt(this.lookTarget);
   }
 
   private loadBlenderEnvironmentModels(): void {
+    // Disabled: replaced by 100% extracted game.js PBR Canyon environment assets
+    this.blenderEnvGroup.visible = false;
+    return;
     const loader = new GLTFLoader();
     const base = import.meta.env.BASE_URL;
 

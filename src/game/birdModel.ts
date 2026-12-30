@@ -275,19 +275,31 @@ export function createBirdModel(
     tailGroup.rotation.set(0, 0, 0);
   };
 
+  let prevFlapAngle = 0;
+
   const updateFlight = (wingPhase: number, pitch: number, roll: number, flapTimer: number) => {
     bodyPivot.scale.set(1, 1, 1);
     bodyPivot.position.set(0, 0, 0);
     bodyPivot.rotation.set(pitch, 0, roll);
 
-    const flapAmp = flapTimer > 0 ? 0.92 : 0.46;
+    const flapAmp = flapTimer > 0 ? 0.96 : 0.48;
     const flapAngle = Math.sin(wingPhase) * flapAmp;
+    const wingVel = flapAngle - prevFlapAngle;
+    prevFlapAngle = flapAngle;
+
+    // Articulated wing kinematics: shoulder sweep + wrist fold + feather lag
+    const wristFold = Math.max(0, -wingVel * 1.4) * 0.32;
+    const featherLag = Math.max(-0.35, Math.min(0.35, -wingVel * 1.8));
+
     leftWing.rotation.z = -flapAngle + 0.12;
     rightWing.rotation.z = flapAngle - 0.12;
-    leftWing.rotation.x = Math.cos(wingPhase) * 0.18;
-    rightWing.rotation.x = Math.cos(wingPhase) * 0.18;
+    leftWing.rotation.x = Math.cos(wingPhase) * 0.22 + featherLag * 0.45;
+    rightWing.rotation.x = Math.cos(wingPhase) * 0.22 + featherLag * 0.45;
+    leftWing.rotation.y = wristFold;
+    rightWing.rotation.y = -wristFold;
 
-    tailGroup.rotation.x = -pitch * 0.45 + Math.sin(wingPhase) * 0.08;
+    tailGroup.rotation.x = -pitch * 0.52 + Math.sin(wingPhase) * 0.1;
+    tailGroup.scale.x = 1 + Math.max(0, -pitch) * 0.22;
     leftEyeGroup.scale.setScalar(1);
     rightEyeGroup.scale.setScalar(1);
   };

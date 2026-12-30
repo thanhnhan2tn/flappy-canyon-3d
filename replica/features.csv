@@ -1,0 +1,41 @@
+feature,area,priority,original,clone,notes
+6-stage progressive loading screen with progress bar and stage captions,loading,must,yes,yes,Show non-blocking shader/world init progress and clean WebGL error fallback
+Graceful WebGL error screen when browser or GPU cannot initialize,loading,must,yes,yes,worldRenderer handles webglcontextlost but lacks boot-time UI fallback card
+Title screen with gentle 3D hero orbit camera around hovering bird,title & biome picker,must,yes,yes,Current project starts directly in behind-bird ready state without hero orbit mode
+Starting biome selector bar (Forest / Jungle / Canyon / Waterfall / Rapids / Lake) with live 3D preview,title & biome picker,must,yes,yes,Click or ArrowLeft/ArrowRight on Title jumps 3D backdrop and persists start biome
+Two-step start flow (Title -> Ready hover with flap hint -> Active flight on first flap),core flight,must,yes,yes,Current project jumps directly from Ready title overlay into flight on first tap
+HUD current-biome pill that displays active region and returns to Title biome picker on click,hud & navigation,should,yes,yes,biomeName exists in GameHudSnapshot but is not rendered or clickable in App.tsx
+120Hz fixed-timestep flight physics with soft ceiling clamp and responsive tap/keyboard flap,core flight,must,yes,yes,flappy-canyon-3d runs 60Hz fixed-step with input buffer and soft/hard ceiling; upgradeable to 120Hz substeps
+Curved meandering 3D river spline track with natural bird roll banking into river bends,core flight,must,yes,yes,Current canyon is a straight -Z corridor; curved centerline adds huge spatial depth
+Continuous looping 6-biome world track (Forest -> Jungle -> Canyon -> Waterfall -> Rapids -> Lake),world & biomes,must,yes,yes,flappy-canyon-3d has all 6 matching biomes and cycles after score 48
+Upcoming pipe-gap smart camera framing so vertical openings never clip off-screen,core flight,must,yes,yes,flappy-canyon-3d has dynamic aspect FOV but camera Y only tracks bird Y rather than upcoming gap Y
+Reachability-verified procedural pipe gates with forgiving hitbox,core flight,must,yes,yes,flappy-canyon-3d verifies 60Hz reachability and uses 19.6% forgiving sphere hitbox
+Articulated multi-joint bird wing kinematics (wing velocity lag + wrist fold + feather flex + tail pitch),bird & animation,should,yes,yes,birdModel.ts flaps rigid left/right wing fan groups and tail tilt without wrist fold or lag
+Multi-layer fluffy plumage / fur shell shading on bird and mammals,bird & animation,should,yes,partial,birdModel.ts has 8 outer alpha shell cards; can be upgraded to custom rim/sheen shell shader
+Crash knockback physics with spinning fall into water and 90-droplet 3D Fresnel splash,crash & game over,must,yes,yes,flappy-canyon-3d has hitstop + pipe splat + tumble fall + 28-droplet splash & ring
+Elevated pullback death camera looking down at water splash site,crash & game over,should,yes,no,Camera shakes on hit in flappy-canyon-3d but does not smoothly pull back and elevate over splash
+Game Over overlay with 0.55s accidental-tap guard and single-tap instant restart into Ready hover,crash & game over,must,yes,yes,flappy-canyon-3d requires clicking REPLAY button (or Space/Enter) and lacks 0.55s tap guard
+Separate Music on/off and Sound FX on/off HUD toggles persisted in localStorage,audio,must,yes,yes,flappy-canyon-3d only has a single global mute button and no music channel
+Procedural / generative background music accompaniment during Title and Flight,audio,should,yes,yes,No music channel in audio.ts yet
+Continuous spatial biome soundscape mixing river rush + waterfall roar + rapids + wind + bird chirps,audio,should,yes,partial,audio.ts shifts a single bandpass pink-noise filter frequency per biome without spatial multi-layer mix
+Core flight SFX (wingbeat flap + ascending point chime + pipe hit + water splash),audio,must,yes,yes,Implemented cleanly in ProceduralAudio
+Expanded 14-species animated wildlife ecosystem (deer / fox / bear / fish / rabbit / capybara / turtle / frog / duck + ducklings / swan / finch / macaw / egret),wildlife & ambiance,should,yes,yes,Currently 5 procedural wildlife groups (deer / bear / parrots / swans / bird flock)
+110-instance GPU ambient particles (glowing fireflies / drifting leaves / flapping butterflies),wildlife & ambiance,should,yes,yes,Currently crash feathers and splash drops only; no continuous ambient biome particles
+Physically-inspired water shader with riverbed refraction + Beer-Lambert depth absorption + planar/screen reflection + GGX sun specular + shoreline/rapids foam,rendering & post-fx,should,yes,partial,Currently MeshStandardMaterial with vertex waves + foam strip + simple bird reflection blob
+Post-processing pass with bird-masked radial speed motion blur (canyon blurs while bird stays sharp),rendering & post-fx,should,yes,no,No post-processing pipeline in worldRenderer.ts yet
+Multi-mip bloom + volumetric god-rays + ACES Filmic tone mapping + vignette,rendering & post-fx,should,yes,partial,ACESFilmicToneMapping + additive god-ray planes exist; lacks mip bloom and vignette pass
+Impact white flash and warm desaturated hurt color grade on Game Over,rendering & post-fx,could,yes,no,Needs post-processing uniform integration on crash and gameover states
+Automatic dynamic resolution scaling when frame time exceeds 19.5ms,rendering & post-fx,should,yes,partial,engine.ts steps quality preset down after 2.5s < 45fps; continuous DPR scaling is smoother
+Keyboard navigation for biome picker (ArrowLeft/ArrowRight) and blur-on-click HUD focus safety,hud & navigation,should,yes,yes,Prevents Spacebar from re-toggling HUD buttons after mouse click
+Score counter pop animation on passing a pipe gate,hud & navigation,could,yes,yes,Implemented via scorePulseId and .live-score.pulse in App.tsx
+Distant mountain vista layer and overhanging jungle canopy cover geometry,world & biomes,could,yes,yes,Implemented via snowPeaks / jungleArchesInst / Blender GLB pools
+Portrait and ultra-wide dynamic FOV adaptation,rendering & post-fx,could,yes,yes,computeDynamicFov handles 4:3 through 22:9 and portrait cleanly
+URL hash/query debug & deterministic seed hooks for automated testing,testing & debug,could,yes,yes,window.__GAME_DEBUG__ and ?seed= / ?test supported
+Embedded base64 meshes / WebP textures / audio blobs from game.js bundle,assets,could,yes,skip,Proprietary bundled assets owned by target build; use our own procedural & Blender GLB pipeline
+Minified shader & engine source code inside game.js,architecture,could,yes,skip,Clean-room rule: rebuild techniques in modular TypeScript without copying target code
+Kart-style live rival rank HUD and overtake toast notifications,multiplayer & social,should,no,yes,Unique flappy-canyon-3d differentiator
+Dual-tier realtime session leaderboard (Cloudflare Worker WS + zero-config MQTT WSS + Ghost Rivals),multiplayer & social,should,no,yes,Unique flappy-canyon-3d differentiator
+Editable player nickname persisted and synced to live leaderboard,multiplayer & social,could,no,yes,Unique flappy-canyon-3d differentiator
+Pause modal with Escape/P shortcut and automatic tab-hide pause,hud & navigation,should,no,yes,Unique flappy-canyon-3d UX improvement
+Manual Graphics Quality selector popover (Auto / Low / Med / High),hud & navigation,could,no,yes,Unique flappy-canyon-3d control
+Capacitor iOS & Android native shell with haptics + PWA offline manifest,mobile platform,should,no,yes,Unique flappy-canyon-3d mobile packaging

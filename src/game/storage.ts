@@ -7,6 +7,8 @@ const SESSION_KEY = 'flappy_canyon_3d_session_v1';
 export interface StoredPrefs {
   bestScore: number;
   muted: boolean;
+  musicMuted: boolean;
+  startBiomeIndex: number;
   quality: QualityPreset;
   playerName: string;
 }
@@ -41,6 +43,8 @@ export function sanitizePlayerName(raw: string, fallback = 'Bird'): string {
 const DEFAULT_PREFS: StoredPrefs = {
   bestScore: 0,
   muted: false,
+  musicMuted: false,
+  startBiomeIndex: 0,
   quality: 'auto',
   playerName: ''
 };
@@ -59,6 +63,14 @@ export function loadPrefs(): StoredPrefs {
         ? Math.floor(parsed.bestScore)
         : 0;
     const muted = Boolean(parsed.muted);
+    const musicMuted = parsed.musicMuted !== undefined ? Boolean(parsed.musicMuted) : muted;
+    const startBiomeIndex =
+      typeof parsed.startBiomeIndex === 'number' &&
+      Number.isFinite(parsed.startBiomeIndex) &&
+      parsed.startBiomeIndex >= 0 &&
+      parsed.startBiomeIndex <= 5
+        ? Math.floor(parsed.startBiomeIndex)
+        : 0;
     const quality: QualityPreset =
       parsed.quality === 'low' ||
       parsed.quality === 'medium' ||
@@ -70,7 +82,7 @@ export function loadPrefs(): StoredPrefs {
       typeof parsed.playerName === 'string' && parsed.playerName.trim().length > 0
         ? sanitizePlayerName(parsed.playerName, fallbackName)
         : fallbackName;
-    return { bestScore, muted, quality, playerName };
+    return { bestScore, muted, musicMuted, startBiomeIndex, quality, playerName };
   } catch {
     return { ...DEFAULT_PREFS, playerName: fallbackName };
   }
@@ -112,6 +124,8 @@ export function savePrefs(prefs: StoredPrefs): void {
       JSON.stringify({
         bestScore: Math.max(0, Math.floor(prefs.bestScore)),
         muted: Boolean(prefs.muted),
+        musicMuted: Boolean(prefs.musicMuted),
+        startBiomeIndex: Math.max(0, Math.min(5, Math.floor(prefs.startBiomeIndex ?? 0))),
         quality: prefs.quality,
         playerName: sanitizePlayerName(prefs.playerName, 'Bird')
       })

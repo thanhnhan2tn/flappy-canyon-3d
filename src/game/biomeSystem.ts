@@ -313,16 +313,17 @@ export interface BiomeBlendResult {
   blended: BiomeDefinition;
 }
 
-export function getBiomeIndexForScore(score: number): number {
-  const s = Math.max(0, Math.floor(score));
-  if (s < 7) return 0;
-  if (s < 14) return 1;
-  if (s < 21) return 2;
-  if (s < 28) return 3;
-  if (s < 36) return 4;
-  if (s < BIOME_CYCLE_START_SCORE) return 5;
-  const cycleStep = Math.floor((s - BIOME_CYCLE_START_SCORE) / BIOME_CYCLE_SPAN);
-  return cycleStep % BIOMES.length;
+export const BIOME_SHORT_LABELS: readonly string[] = [
+  'Forest',
+  'Canyon',
+  'Rapids',
+  'Jungle',
+  'Lake',
+  'Waterfall'
+];
+
+export function getBiomeIndexForScore(_score: number, _startBiomeIndex = 1): number {
+  return 1;
 }
 
 export function getRadianceBoostForScore(score: number): number {
@@ -391,8 +392,8 @@ export function blendBiomes(a: BiomeDefinition, b: BiomeDefinition, t: number, r
 /**
  * Evaluates smooth biome state at a continuous score progress (or discrete score).
  */
-export function evaluateBiomeAtScore(score: number): BiomeBlendResult {
-  const primaryIndex = getBiomeIndexForScore(score);
+export function evaluateBiomeAtScore(score: number, startBiomeIndex = 0): BiomeBlendResult {
+  const primaryIndex = getBiomeIndexForScore(score, startBiomeIndex);
   const radianceBoost = getRadianceBoostForScore(score);
   const primary = BIOMES[primaryIndex];
   return {

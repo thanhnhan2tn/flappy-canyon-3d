@@ -129,6 +129,10 @@ export function stepSinglePhysicsTick(
   const wingSpeed = state.flapVisualTimer > 0 ? 28.0 : 12.0;
   state.wingPhase += wingSpeed * dt;
 
+  // Gentle banking roll into river bends
+  const bendRoll = Math.sin(state.z * 0.021) * 0.14;
+  state.roll += (bendRoll - state.roll) * Math.min(1, dt * 6);
+
   return tapped;
 }
 

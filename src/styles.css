@@ -1,3 +1,10 @@
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -27,12 +34,12 @@ canvas#c {
 
 #score {
   position: fixed;
-  top: 4.5vh;
+  top: calc(var(--sat) + 54px);
   left: 0;
   right: 0;
   text-align: center;
   font-weight: 900;
-  font-size: clamp(56px, 11vh, 120px);
+  font-size: clamp(52px, 10vh, 112px);
   line-height: 1;
   text-shadow: 0 3px 14px #0b2a1466;
   font-variant-numeric: tabular-nums;
@@ -60,7 +67,7 @@ canvas#c {
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 18vh 24px max(6vh, 28px);
+  padding: 14vh calc(var(--sar) + 20px) calc(var(--sab) + max(4.5vh, 24px)) calc(var(--sal) + 20px);
   text-align: center;
   background: linear-gradient(#0c251500, #0c2515b8 70%);
   opacity: 0;
@@ -123,15 +130,17 @@ button:focus-visible {
 
 #au {
   position: fixed;
-  top: 16px;
-  right: 16px;
+  top: calc(var(--sat) + 12px);
+  right: calc(var(--sar) + 12px);
   display: flex;
   gap: 8px;
-  z-index: 3;
+  z-index: 4;
 }
 
 #au button {
   background: #0c2515a6;
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   padding: 10px 14px;
   border-radius: 10px;
   font-weight: 700;
@@ -237,8 +246,8 @@ button:focus-visible {
 /* Online Leaderboard, Kart Rank HUD & Nickname Pill */
 .lb-top-left {
   position: fixed;
-  top: 16px;
-  left: 16px;
+  top: calc(var(--sat) + 12px);
+  left: calc(var(--sal) + 12px);
   z-index: 4;
 }
 
@@ -505,4 +514,69 @@ button:focus-visible {
 .lb-score {
   font-weight: 900;
   color: #ffc42e;
+}
+
+/* Portrait & Narrow Notch Screen Optimizations */
+@media (max-width: 520px) {
+  #au {
+    gap: 6px;
+  }
+
+  #au button {
+    padding: 8px 10px;
+    font-size: 12px;
+    border-radius: 9px;
+  }
+
+  .online-pill {
+    padding: 8px 11px;
+    font-size: 12px;
+    gap: 6px;
+  }
+
+  .kart-hud {
+    padding: 6px 10px;
+    min-width: 96px;
+  }
+
+  .kart-rank {
+    font-size: 18px;
+  }
+
+  .kart-rival {
+    font-size: 11px;
+  }
+
+  #score {
+    top: calc(var(--sat) + 60px);
+    font-size: clamp(46px, 9.5vh, 84px);
+  }
+
+  .overtake-toast {
+    top: calc(var(--sat) + 132px);
+    font-size: 13px;
+    padding: 6px 14px;
+  }
+
+  #places {
+    gap: 6px;
+    margin-top: 12px;
+  }
+
+  #places button {
+    padding: 8px 12px;
+    font-size: 14px;
+  }
+
+  .go {
+    margin-top: 14px;
+    padding: 13px 38px;
+    font-size: 19px;
+  }
+
+  .mini-rank-list {
+    margin-top: 10px;
+    padding: 8px 12px;
+    font-size: 13px;
+  }
 }

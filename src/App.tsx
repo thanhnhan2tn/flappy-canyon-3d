@@ -61,7 +61,7 @@ export function App(): React.ReactElement {
     window.__HYPER_CANYON_LOADED__ = true;
 
     const script = document.createElement('script');
-    script.src = `${import.meta.env.BASE_URL}engine/hyper-canyon.js?v=9`;
+    script.src = `${import.meta.env.BASE_URL}engine/hyper-canyon.js?v=10`;
     script.async = true;
     script.onerror = () => {
       const lt = document.getElementById('lt');
